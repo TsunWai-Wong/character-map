@@ -1,0 +1,49 @@
+import { useReactFlow, useViewport, type FitViewOptions } from "@xyflow/react"
+import { Minus, Plus } from "lucide-react"
+
+import { Button } from "@workspace/ui/components/button"
+
+// Keep fitted content clear of the floating title, toolbar, zoom bar and agent panel.
+const FIT_VIEW_OPTIONS: FitViewOptions = {
+  padding: { top: "96px", right: "440px", bottom: "88px", left: "96px" },
+  maxZoom: 1,
+}
+
+function ZoomBar() {
+  const { zoomIn, zoomOut, fitView } = useReactFlow()
+  const { zoom } = useViewport()
+
+  return (
+    <div className="absolute bottom-3 left-3 flex items-center gap-0.5 rounded-xl border bg-background p-1 shadow-sm">
+      <Button
+        variant="ghost"
+        size="icon"
+        aria-label="Zoom out"
+        onClick={() => zoomOut({ duration: 200 })}
+      >
+        <Minus />
+      </Button>
+      <span className="w-12 text-center text-sm text-am-label tabular-nums">
+        {Math.round(zoom * 100)}%
+      </span>
+      <Button
+        variant="ghost"
+        size="icon"
+        aria-label="Zoom in"
+        onClick={() => zoomIn({ duration: 200 })}
+      >
+        <Plus />
+      </Button>
+      <div className="mx-1 h-5 w-px bg-border" />
+      <Button
+        variant="ghost"
+        aria-label="Fit to screen"
+        onClick={() => fitView({ ...FIT_VIEW_OPTIONS, duration: 300 })}
+      >
+        Fit
+      </Button>
+    </div>
+  )
+}
+
+export { FIT_VIEW_OPTIONS, ZoomBar }

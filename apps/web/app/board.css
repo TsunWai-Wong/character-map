@@ -1,0 +1,98 @@
+/* React Flow theme. Unlayered, so it wins over React Flow's `@layer xyflow` defaults. */
+.react-flow {
+  color-scheme: light;
+  --xy-edge-stroke: #b1b1b7;
+  --xy-edge-stroke-width: 2;
+  --xy-edge-stroke-selected: var(--am-blue);
+  --xy-connectionline-stroke-width: 2;
+}
+
+/* Connection dots: shown on the selected card, and on every card while a
+   link is being dragged so there is somewhere to drop it. The handle box stays
+   10px because React Flow ends edges at its outer side; the larger circle and
+   plus are pseudo-elements, so pointer hits on them still count as the handle. */
+.react-flow__handle {
+  width: 10px;
+  height: 10px;
+  background: none;
+  border: none;
+  visibility: hidden;
+}
+
+.react-flow__node.selected .react-flow__handle,
+.react-flow.connecting .react-flow__handle {
+  visibility: visible;
+}
+
+.react-flow__handle::before,
+.react-flow__handle::after {
+  content: "";
+  position: absolute;
+  border-radius: 9999px;
+  transition: background-color 150ms;
+}
+
+.react-flow__handle::before {
+  inset: -5px;
+  background-color: var(--background);
+  border: 1.5px solid var(--am-blue);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.12);
+}
+
+.react-flow__handle::after {
+  inset: -1px;
+  background-color: var(--am-blue);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='3.5' stroke-linecap='round'%3E%3Cpath d='M12 4v16M4 12h16'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+}
+
+.react-flow__handle:hover::before {
+  background-color: var(--am-blue);
+}
+
+.react-flow__handle:hover::after {
+  background-color: var(--background);
+}
+
+/* The move dot at each end of an edge (see labeled-edge.tsx) shows while the
+   pointer is over that end's invisible grab area. */
+.edge-grip {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 150ms;
+}
+
+.react-flow__edge:has(.react-flow__edgeupdater-source:hover) .edge-grip-source,
+.react-flow__edge:has(.react-flow__edgeupdater-target:hover) .edge-grip-target {
+  opacity: 1;
+}
+
+/* Edge ends that share a card side are spread along it; move React Flow's
+   grab areas with them (edge-grip.tsx sets these on each edge). */
+.react-flow__edgeupdater-source {
+  translate: var(--source-shift);
+}
+
+.react-flow__edgeupdater-target {
+  translate: var(--target-shift);
+}
+
+/* React Flow colours a focused edge's line (not its arrow) as if selected, and
+   pressing an edge's end focuses it. Keep that for keyboard focus only. */
+.react-flow__edge:focus:not(:focus-visible, .selected)
+  .react-flow__edge-path:not(.linked) {
+  stroke: var(--xy-edge-stroke);
+}
+
+/* The hovered edge (see board.tsx): blue, thicker and glowing. */
+.react-flow__edge-path.linked {
+  stroke: var(--am-blue);
+  stroke-width: 3;
+  filter: drop-shadow(
+    0 0 4px color-mix(in srgb, var(--am-blue) 50%, transparent)
+  );
+}
+
+.react-flow.adding-node .react-flow__pane::before {
+  cursor: crosshair;
+}

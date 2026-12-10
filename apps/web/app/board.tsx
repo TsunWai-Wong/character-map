@@ -1,0 +1,148 @@
+"use client"
+
+import { useState } from "react"
+import {
+  addEdge,
+  ConnectionMode,
+  ReactFlow,
+  reconnectEdge,
+  useConnection,
+  useEdgesState,
+  useNodesState,
+  useReactFlow,
+  type Edge,
+  type NodeMouseHandler,
+} from "@xyflow/react"
+import "@xyflow/react/dist/style.css"
+
+import type { GraphEdge, GraphNode } from "@workspace/shared/types"
+import { cn } from "@workspace/ui/lib/utils"
+
+import "./board.css"
+import { CharacterNode } from "./character-node"
+import { DotGrid } from "./dot-grid"
+import { HoveredEdgeContext } from "./hovered-edge-context"
+import { GRIP_RADIUS } from "./edge-grip"
+import { LabeledEdge } from "./labeled-edge"
+import { Toolbar } from "./toolbar"
+import type { CharacterNodeType, Tool } from "./types"
+import { FIT_VIEW_OPTIONS, ZoomBar } from "./zoom-bar"
+
+const NODE_TYPES = { character: CharacterNode }
+const EDGE_TYPES = { labeled: LabeledEdge }
+
+function Board({
+  initialNodes,
+  initialEdges,
+}: {
+  initialNodes: GraphNode[]
+  initialEdges: GraphEdge[]
+}) {
+  const [nodes, setNodes, onNodesChange] =
+    useNodesState<CharacterNodeType>(initialNodes)
+  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(initialEdges)
+  const [tool, setTool] = useState<Tool | null>(null)
+  const [edgeSource, setEdgeSource] = useState<string | null>(null)
+  const [hoveredEdge, setHoveredEdge] = useState<Edge | null>(null)
+  const { screenToFlowPosition } = useReactFlow()
+  const connecting = useConnection((connection) => connection.inProgress)
+
+  function resetTool() {
+    setTool(null)
+    setEdgeSource(null)
+  }
+
+  function handlePaneClick(event: React.MouseEvent) {
+    if (tool === "node") {
+      const position = screenToFlowPosition({
+        x: event.clientX,
+        y: event.clientY,
+      })
+      setNodes((current) => [
+        ...current,
+        {
+          id: crypto.randomUUID(),
+          type: "character",
+          position,
+          data: { name: "" },
+        },
+      ])
+    }
+    resetTool()
+  }
+
+  // Edge tool: click the source node, then the target node.
+  const handleNodeClick: NodeMouseHandler<CharacterNodeType> = (_, node) => {
+    if (tool !== "edge") return
+    if (!edgeSource) return setEdgeSource(node.id)
+    if (edgeSource === node.id) return
+
+    const connection = {
+      source: edgeSource,
+      target: node.id,
+      sourceHandle: "bottom",
+      targetHandle: "top",
+    }
+    setEdges((current) => addEdge(connection, current))
+    resetTool()
+  }
+
+  return (
+    <HoveredEdgeContext value={hoveredEdge}>
+      <ReactFlow
+        className={cn(
+          tool === "node" && "adding-node",
+          connecting && "connecting"
+        )}
+        nodes={nodes}
+        edges={edges}
+        nodeTypes={NODE_TYPES}
+        edgeTypes={EDGE_TYPES}
+        onNodesChange={onNodesChange}
+        onEdgesChange={onEdgesChange}
+        onPaneClick={handlePaneClick}
+        onNodeClick={handleNodeClick}
+        onEdgeMouseEnter={(_, edge) => setHoveredEdge(edge)}
+        onEdgeMouseLeave={() => setHoveredEdge(null)}
+        onConnect={(connection) =>
+          setEdges((current) => addEdge(connection, current))
+        }
+        // Drag either end of an edge onto any side of a card to move it.
+        onReconnect={(oldEdge, connection) =>
+          setEdges((current) =>
+            reconnectEdge(oldEdge, connection, current, {
+              shouldReplaceId: false,
+            })
+          )
+        }
+        // The edge is hidden while its end is dragged, so it never gets a
+        // mouse leave; clear its hover highlight here instead.
+        onReconnectEnd={() => setHoveredEdge(null)}
+        reconnectRadius={GRIP_RADIUS}
+        isValidConnection={(connection) =>
+          connection.source !== connection.target
+        }
+        connectionMode={ConnectionMode.Loose}
+        nodeOrigin={[0.5, 0.5]}
+        defaultEdgeOptions={{ type: "labeled" }}
+        panOnScroll
+        minZoom={0.1}
+        maxZoom={4}
+        fitView
+        fitViewOptions={FIT_VIEW_OPTIONS}
+      >
+        <DotGrid />
+      </ReactFlow>
+      <Toolbar
+        tool={tool}
+        onSelect={(next) => {
+          setTool(tool === next ? null : next)
+          setEdgeSource(null)
+        }}
+      />
+      <ZoomBar />
+    </HoveredEdgeContext>
+  )
+}
+
+export { Board }
