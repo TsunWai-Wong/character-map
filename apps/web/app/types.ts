@@ -18,5 +18,11 @@ export type ChatMessage = {
   text: string
 }
 
+// The agent's answer, and the session to send the next message to.
+export type AgentReply = {
+  sessionId: string | null
+  text: string
+}
+
 // A direction or an offset on the board, in flow units.
 export type Vector = { x: number; y: number }

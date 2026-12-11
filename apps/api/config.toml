@@ -1,0 +1,131 @@
+# Application tuning. Keys match the Settings fields in src/config.py.
+# Secrets and per-machine values go in .env.
+
+# HTTP
+http_timeout_s = 15.0
+http_retries = 2
+http_backoff_s = 1.0
+# Wikipedia sends Retry-After: 3 when it rate limits.
+http_max_retry_wait_s = 10.0
+cache_dir = ".cache/http"
+
+# How long responses stay fresh, in seconds. 0 turns caching off.
+cache_ttl_wikipedia_s = 86400
+cache_ttl_fandom_s = 86400
+cache_ttl_tvmaze_s = 86400
+
+# The minimum seconds between calls to one API.
+rate_interval_wikipedia_s = 0.5
+rate_interval_fandom_s = 0.5
+# TVmaze allows 20 calls every 10 seconds.
+rate_interval_tvmaze_s = 0.5
+
+# Wikipedia
+wikipedia_language = "en"
+# Added to the title, so search only finds the right kind of article.
+wikipedia_search_filters = { movie = 'hastemplate:"Infobox film"', series = 'hastemplate:"Infobox television"' }
+
+# Plots. Section names are matched without case, best first.
+plot_section_names = [
+    "Plot",
+    "Synopsis",
+    "Premise",
+    "Summary",
+    "Overview",
+    "Season synopses",
+    "Series synopses",
+]
+episode_section_names = ["Episodes"]
+# The cast list names side characters that the plot leaves out.
+cast_section_names = ["Cast", "Cast and characters", "Characters", "Voice cast"]
+# The word before the number in a heading such as "Season 2 (2009)".
+season_heading_words = ["Season", "Series"]
+plot_text_max_chars = 8000
+cast_text_max_chars = 8000
+plot_seasons_max = 5
+plot_episodes_max = 60
+
+# Character photos
+fandom_search_limit = 3
+# A Fandom page counts as a character's if one of its categories contains
+# one of these words, without case. Most wikis say "Characters"; Game of
+# Thrones and Harry Potter say "Individuals".
+fandom_character_categories = ["character", "individual"]
+photo_characters_max = 20
+
+# Agent
+agent_max_steps = 8
+prompts_dir = "prompts"
+
+# Models. These are the defaults for each entry of LLM_CHAIN.
+llm_max_attempts = 3
+llm_timeout_seconds = 60.0
+# Input tokens that trigger summarizing older runs, with the threshold below.
+llm_token_budget = 128000
+llm_backoff_seconds = 2.0
+# How long a model rests after a 429 or after running out of attempts.
+llm_unavailable_rest_seconds = 60.0
+llm_exhausted_rest_seconds = 30.0
+
+# Decider, used only when DECIDER_URL is set
+evaluator_timeout_seconds = 10.0
+evaluator_max_attempts = 3
+evaluator_backoff_seconds = 1.0
+
+# Guardrails
+guard_injection_threshold = 0.8
+guard_off_topic_threshold = 0.8
+guard_context_max_chars = 2000
+grounding_result_max_chars = 4000
+grounding_enforce = true
+grounding_max_rounds = 1
+review_agent_name = "reviewer"
+review_max_rounds = 2
+review_fail_open = true
+# find_plot returns its plot and cast text, then episode summaries.
+tool_output_max_chars = 16000
+# Each rule is { pattern = "<regex>", reason = "<why>" }, matched against
+# "<tool name> <JSON arguments>".
+tool_blocked_rules = []
+tool_approval_rules = []
+step_budget_max = 16
+step_budget_min = 0
+
+# Context
+context_skills_max_chars = 4000
+context_skill_docs_max_chars = 16000
+context_keep_last_runs = 3
+context_compress_threshold = 0.8
+
+# Sub-agents
+subagent_max_workers = 4
+subagent_max_steps = 8
+subagent_max_depth = 1
+subagent_join_timeout_seconds = 120.0
+
+# Skills
+skills_dir = "skills"
+skill_doc_max_chars = 8000
+skill_output_dir = ".cache/skill_outputs"
+user_env_dir = ".data/user_env"
+skill_script_commands = { ".py" = ["uv", "run", "--script"], ".sh" = ["bash"] }
+skill_script_base_env = ["PATH", "HOME"]
+skill_script_env = {}
+skill_script_network = []
+skill_script_output_max_chars = 4000
+skill_script_timeout_seconds = 60.0
+
+# Docker sandbox for skill scripts
+sandbox_max_runs = 2
+sandbox_script_commands = { ".py" = ["python3"], ".sh" = ["sh"] }
+sandbox_network_prefix = "sandbox-net"
+sandbox_run_dir = ".cache/sandbox"
+sandbox_uid_base = 10000
+sandbox_tmpfs_size = "64m"
+sandbox_memory_limit = "512m"
+sandbox_cpus = "1"
+sandbox_pids_limit = 128
+
+# Tracing
+tracing_probe_timeout_s = 1.0
+tracing_project_name = "gen-ui"

@@ -27,3 +27,7 @@ This version has breaking changes — APIs, conventions, and file structure may 
 - Delete unused imports, dead code, and standard boilerplate comments before finishing a task.
 - **Type Storage:** Define shared types in a `types.ts` file co-located in the folder/route that owns them (never a global `/types` directory). Data and component files import from it with `import type { X } from "./types"` instead of declaring their own inline types.
 - **Mock Data Storage:** Keep all mock/sample data in `packages/shared/src/mock-data.ts`, typed against `packages/shared/src/types.ts`. Never hardcode arrays of mock data inline in components or pages — import them from `@workspace/shared/mock-data`.
+
+## Before Every Commit
+- Run `pnpm typecheck` and `pnpm lint` from the repo root. Both must pass with zero errors before committing.
+- If either fails, fix the code. Do not commit with failures, and do not bypass them with `--no-verify`, `// @ts-ignore`, `// eslint-disable`, or by loosening the lint/TS config.

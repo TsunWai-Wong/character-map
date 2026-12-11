@@ -24,6 +24,7 @@ function AgentPanel({
   suggestedQueries: string[]
 }) {
   const [messages, setMessages] = useState<ChatMessage[]>([])
+  const [sessionId, setSessionId] = useState<string | null>(null)
   const [draft, setDraft] = useState("")
   const [minimized, setMinimized] = useState(false)
   const [isPending, startTransition] = useTransition()
@@ -45,10 +46,11 @@ function AgentPanel({
       { id: crypto.randomUUID(), role: "user", text: prompt },
     ])
     startTransition(async () => {
-      const reply = await askAgent(prompt)
+      const reply = await askAgent(prompt, sessionId)
+      setSessionId(reply.sessionId)
       setMessages((current) => [
         ...current,
-        { id: crypto.randomUUID(), role: "agent", text: reply },
+        { id: crypto.randomUUID(), role: "agent", text: reply.text },
       ])
     })
   }
