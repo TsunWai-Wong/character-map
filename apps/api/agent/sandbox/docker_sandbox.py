@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import urlparse
 
-from .skill_scripts import pick_command
+from ..skills.skill_scripts import pick_command
 
 if TYPE_CHECKING:
     from src.config import Settings

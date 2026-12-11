@@ -64,7 +64,7 @@ def drop_claims(claims: list[Claim], failed: list[bool]) -> list[Claim]:
     """Leave out failed claims, and the inline claims right after them.
 
     An inline claim goes on with the claim before it, such as a description
-    of the song it names. Alone it would seem to describe the item before.
+    of the character it names. Alone it would seem to describe the item before.
     The next kept claim takes the widest break among itself and the claims
     left out, so a list keeps its blank line when its first item goes.
 

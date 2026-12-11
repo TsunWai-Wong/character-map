@@ -1,4 +1,4 @@
-"""The agent harness: loop, providers, guardrails, memory and tools."""
+"""The agent harness: loop, providers, guardrails, skills and tools."""
 
 from .models import ModelGateway, StructuredResponse, Usage
 

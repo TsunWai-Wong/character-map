@@ -3,9 +3,18 @@ name = "gen-ui-api"
 version = "0.1.0"
 requires-python = ">=3.12"
 dependencies = [
+    "arize-phoenix-otel>=0.17.3",
+    "google-genai>=3.9.0",
     "httpx>=0.28.1",
+    "openai>=3.66.0",
+    "openinference-instrumentation>=0.1.86",
+    "openinference-semantic-conventions>=0.1.48",
+    "opentelemetry-api>=1.46.1",
     "pydantic>=2.14.2",
     "pydantic-settings>=2.16.2",
+    "python-dotenv>=1.2.4",
+    "pyyaml>=6.0.4",
+    "requests>=2.34.2",
 ]
 
 [dependency-groups]
@@ -13,6 +22,8 @@ dev = [
     "mypy>=2.4.1",
     "pytest>=9.2.0",
     "ruff>=0.17.6",
+    "types-pyyaml>=6.0.12.20261206",
+    "types-requests>=2.33.0.20261030",
 ]
 
 [tool.ruff.lint]
@@ -20,15 +31,9 @@ select = ["E", "F", "I"]
 
 [tool.mypy]
 plugins = ["pydantic.mypy"]
-files = ["src", "tests"]
+files = ["agent", "src", "tests"]
 explicit_package_bases = true
 disallow_untyped_defs = true
-
-# agent/ is not wired up yet and its provider SDKs are not installed.
-# Tests import its ToolRegistry, so read it without reporting its errors.
-[[tool.mypy.overrides]]
-module = ["agent", "agent.*"]
-follow_imports = "silent"
 
 [tool.pytest.ini_options]
 pythonpath = ["."]

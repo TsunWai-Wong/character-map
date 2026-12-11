@@ -55,19 +55,25 @@ class OpenAIProvider:
             settings: Application settings.
             model: The default model. None uses the configured one.
             timeout: Seconds before a request is abandoned. None means no limit.
+
+        Raises:
+            ValueError: No model is given or configured.
         """
         # Imported here so the package loads without the SDK installed.
         from openai import OpenAI
 
+        default_model = model or settings.openai_model
+        if not default_model:
+            raise ValueError("Set OPENAI_MODEL or give the chain entry a model.")
+        api_key = settings.openai_api_key
         # max_retries=0: LLMService runs the only retry loop.
         self.client = OpenAI(
             base_url=settings.openai_base_url,
-            api_key=settings.openai_api_key.get_secret_value(),
+            api_key=api_key.get_secret_value() if api_key else None,
             max_retries=0,
             timeout=timeout,
         )
-        # mlx_vlm.server reloads the weights if this name's case differs.
-        self.default_model = model or settings.openai_model
+        self.default_model = default_model
         self._reasoning_effort = settings.openai_reasoning_effort
 
     def send_chat(

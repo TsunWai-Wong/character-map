@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import logging
 from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING
 
@@ -11,7 +10,7 @@ from openinference.semconv.trace import SpanAttributes
 from opentelemetry import context as otel_context
 
 from .answer import Answer, parse_answer
-from .context_assembler import ContextAssembler
+from .context import ContextAssembler
 from .event_store import (
     AGENT_MESSAGE,
     INJECTED_MESSAGE,
@@ -40,10 +39,8 @@ if TYPE_CHECKING:
 
     from src.config import Settings
 
-    from .memory.memory_store import UserMemoryStore
     from .session import Session
 
-logger = logging.getLogger(__name__)
 tracer = get_tracer(__name__)
 
 
@@ -95,8 +92,6 @@ class Agent:
         instruction: str,
         skills: SkillRegistry | None = None,
         middleware: MiddlewareRegistry | None = None,
-        memories: UserMemoryStore | None = None,
-        user_id: str = "",
         answer_as_claims: bool = False,
     ) -> None:
         """Set up the agent.
@@ -108,8 +103,6 @@ class Agent:
             instruction: The system instruction.
             skills: Skills the model may load.
             middleware: The guardrail stack.
-            memories: The user's memory store.
-            user_id: Whose memories to read. Empty disables recall.
             answer_as_claims: Make the model answer as claims with sources,
                 and return their joined text.
         """
@@ -118,11 +111,7 @@ class Agent:
         self.context = ContextAssembler(settings, instruction)
         self.skills = skills
         self.middleware = middleware or MiddlewareRegistry()
-        self.memories = memories
-        self.user_id = user_id
         self.max_steps = settings.agent_max_steps
-        self.memory_types = settings.memory_injected_types
-        self.memory_min_confidence = settings.memory_min_inject_confidence
         self.answer_as_claims = answer_as_claims
 
     def run_loop(
@@ -219,7 +208,6 @@ class Agent:
             )
 
         tool_schemas = self.tools.get_schemas()
-        memories = self._recall_memories()
 
         for step in range(max_steps):
             if pending is not None:
@@ -231,7 +219,7 @@ class Agent:
                 if last_step:
                     state.append_event("before_model", "last_step")
                 response = self._call_model(
-                    state, None if last_step else tool_schemas, memories, span
+                    state, None if last_step else tool_schemas, span
                 )
 
             if response.tool_calls:
@@ -279,7 +267,6 @@ class Agent:
         self,
         state: RunState,
         tool_schemas: list[ToolSchema] | None,
-        memories: str | None,
         span: OpenInferenceSpan,
     ) -> ChatResponse:
         """Make one model call and record its token cost.
@@ -287,7 +274,6 @@ class Agent:
         Args:
             state: The current run.
             tool_schemas: Tools the model may call. None offers no tools.
-            memories: The user's standing preferences, if any.
             span: The run's span.
 
         Returns:
@@ -299,7 +285,6 @@ class Agent:
             system=self.context.build_system_prompt(
                 skills=self.skills.get_menu() if self.skills else None,
                 skill_docs=self.skills.get_active_docs() if self.skills else None,
-                memories=memories,
             ),
             tools=tool_schemas,
             text_format=Answer if self.answer_as_claims else None,
@@ -339,25 +324,6 @@ class Agent:
             state.append_event("run", "answer_unparsed", text=answer)
             return answer
         return parsed.join_text()
-
-    def _recall_memories(self) -> str | None:
-        """Return the user's standing preferences, or None if there are none.
-
-        Other memories are read through the search_memory tool.
-        """
-        if not (self.memories and self.user_id):
-            return None
-        # A memory failure must not block the answer.
-        try:
-            rows = self.memories.list_active(
-                self.user_id,
-                types=self.memory_types,
-                min_confidence=self.memory_min_confidence,
-            )
-        except Exception:
-            logger.exception("memory unavailable; answering without it")
-            return None
-        return "\n".join(f"- {row['content']}" for row in rows) or None
 
     def _run_tools(self, state: RunState, response: ChatResponse) -> None:
         """Consult on a whole batch of tool calls, then run it.

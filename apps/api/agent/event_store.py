@@ -26,9 +26,6 @@ HISTORY_KINDS = frozenset(
     {USER_MESSAGE, AGENT_MESSAGE, INJECTED_MESSAGE, TOOL_RESULT, HISTORY_SUMMARIZED}
 )
 
-# Not INJECTED_MESSAGE: the user never wrote it.
-MEMORY_KINDS = frozenset({USER_MESSAGE, AGENT_MESSAGE})
-
 
 @dataclass(frozen=True)
 class Event:
@@ -205,16 +202,6 @@ class EventStore:
             e
             for e in self.list_events(run_id=run_id, since=since)
             if e.kind in HISTORY_KINDS and (run_id is not None or e.depth == 0)
-        ]
-
-    def list_unrecorded(self) -> list[Event]:
-        """Return conversation events the memory writer has not seen."""
-        flushed = self.get_last_event("memory_flushed")
-        since = int(flushed.data.get("through_seq", -1)) if flushed else -1
-        return [
-            e
-            for e in self.list_events(since=since)
-            if e.depth == 0 and e.kind in MEMORY_KINDS
         ]
 
     def __iter__(self) -> Iterator[Event]:

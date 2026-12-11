@@ -5,15 +5,15 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
+from ..event_store import HISTORY_SUMMARIZED, Event, RunState
+from ..middleware import CONTINUE, Decision, Middleware
+from ..prompts import PromptRegistry
 from .context_assembler import split_at_run
-from .event_store import HISTORY_SUMMARIZED, Event, RunState
-from .middleware import CONTINUE, Decision, Middleware
-from .prompts import PromptRegistry
 
 if TYPE_CHECKING:
     from src.config import Settings
 
-    from .llm_service import LLMService
+    from ..llm_service import LLMService
 
 logger = logging.getLogger(__name__)
 

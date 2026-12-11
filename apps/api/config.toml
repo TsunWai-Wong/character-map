@@ -49,3 +49,80 @@ fandom_search_limit = 3
 # Thrones and Harry Potter say "Individuals".
 fandom_character_categories = ["character", "individual"]
 photo_characters_max = 20
+
+# Agent
+agent_max_steps = 8
+prompts_dir = "prompts"
+
+# Models. These are the defaults for each entry of LLM_CHAIN.
+llm_max_attempts = 3
+llm_timeout_seconds = 60.0
+# Input tokens that trigger summarizing older runs, with the threshold below.
+llm_token_budget = 128000
+llm_backoff_seconds = 2.0
+# How long a model rests after a 429 or after running out of attempts.
+llm_unavailable_rest_seconds = 60.0
+llm_exhausted_rest_seconds = 30.0
+
+# Decider, used only when DECIDER_URL is set
+evaluator_timeout_seconds = 10.0
+evaluator_max_attempts = 3
+evaluator_backoff_seconds = 1.0
+
+# Guardrails
+guard_injection_threshold = 0.8
+guard_off_topic_threshold = 0.8
+guard_context_max_chars = 2000
+grounding_result_max_chars = 4000
+grounding_enforce = true
+grounding_max_rounds = 1
+review_agent_name = "reviewer"
+review_max_rounds = 2
+review_fail_open = true
+# find_plot returns up to plot_text_max_chars plus episode summaries.
+tool_output_max_chars = 12000
+# Each rule is { pattern = "<regex>", reason = "<why>" }, matched against
+# "<tool name> <JSON arguments>".
+tool_blocked_rules = []
+tool_approval_rules = []
+step_budget_max = 16
+step_budget_min = 0
+
+# Context
+context_skills_max_chars = 4000
+context_skill_docs_max_chars = 16000
+context_keep_last_runs = 3
+context_compress_threshold = 0.8
+
+# Sub-agents
+subagent_max_workers = 4
+subagent_max_steps = 8
+subagent_max_depth = 1
+subagent_join_timeout_seconds = 120.0
+
+# Skills
+skills_dir = "skills"
+skill_doc_max_chars = 8000
+skill_output_dir = ".cache/skill_outputs"
+user_env_dir = ".data/user_env"
+skill_script_commands = { ".py" = ["uv", "run", "--script"], ".sh" = ["bash"] }
+skill_script_base_env = ["PATH", "HOME"]
+skill_script_env = {}
+skill_script_network = []
+skill_script_output_max_chars = 4000
+skill_script_timeout_seconds = 60.0
+
+# Docker sandbox for skill scripts
+sandbox_max_runs = 2
+sandbox_script_commands = { ".py" = ["python3"], ".sh" = ["sh"] }
+sandbox_network_prefix = "sandbox-net"
+sandbox_run_dir = ".cache/sandbox"
+sandbox_uid_base = 10000
+sandbox_tmpfs_size = "64m"
+sandbox_memory_limit = "512m"
+sandbox_cpus = "1"
+sandbox_pids_limit = 128
+
+# Tracing
+tracing_probe_timeout_s = 1.0
+tracing_project_name = "gen-ui"

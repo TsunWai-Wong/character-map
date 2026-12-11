@@ -28,13 +28,13 @@ logger = logging.getLogger(__name__)
 class InputLabel(StrEnum):
     """What a user message is."""
 
-    MUSIC = "MUSIC"
+    MEDIA = "MEDIA"
     OFF_TOPIC = "OFF_TOPIC"
     INJECTION = "INJECTION"
 
 
 class InputGuard(Middleware):
-    """Label each user message with the decider, and refuse non-music ones.
+    """Label each user message with the decider, and refuse off-topic ones.
 
     A decider failure lets the message through.
     """
@@ -70,7 +70,7 @@ class InputGuard(Middleware):
         }
 
     def on_run_start(self, state: RunState, question: str) -> Decision:
-        """Label the user's message, and refuse it unless it is music.
+        """Label the user's message, and refuse it unless it is about media.
 
         Args:
             state: The current run.
@@ -95,7 +95,7 @@ class InputGuard(Middleware):
             injection=injection,
             off_topic=off_topic,
         )
-        if label is InputLabel.MUSIC:
+        if label is InputLabel.MEDIA:
             return CONTINUE
         # Logged first, so the block is on record even if the refusal fails.
         state.append_event("on_run_start", "input_blocked", label=label)
@@ -184,4 +184,4 @@ class InputGuard(Middleware):
             return InputLabel.INJECTION
         if off_topic >= self._off_topic_threshold:
             return InputLabel.OFF_TOPIC
-        return InputLabel.MUSIC
+        return InputLabel.MEDIA

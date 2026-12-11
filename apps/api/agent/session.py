@@ -21,7 +21,7 @@ class SessionClosed(Exception):
 class Session:
     """One conversation.
 
-    `user_id` None means nobody owns it, so no memory is written for anyone.
+    `user_id` None means nobody owns it.
     """
 
     id: str
