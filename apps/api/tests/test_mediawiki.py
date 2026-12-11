@@ -1,0 +1,155 @@
+"""Tests for the MediaWiki adapter. No network."""
+
+import datetime as dt
+from collections.abc import Mapping
+from typing import cast
+
+import pytest
+
+from src.adapters.mediawiki import MediaWikiAdapter
+from src.core.cache import Fetched
+from src.core.errors import ProviderError
+from src.core.http import HttpClient, ParamValue
+from src.core.schema import JsonObject
+
+_FETCHED_AT = dt.datetime(2026, 12, 1, tzinfo=dt.UTC)
+_API_URL = "https://{wiki}.wiki.test/api.php"
+
+
+class _FakeHttp:
+    """Stands in for HttpClient. Records calls and returns a set reply."""
+
+    def __init__(self, data: JsonObject) -> None:
+        """Set up the fake.
+
+        Args:
+            data: The JSON that get_json returns.
+        """
+        self.source = "fandom"
+        self.data = data
+        self.calls: list[tuple[str, dict[str, ParamValue]]] = []
+
+    def get_json(self, url: str, params: Mapping[str, ParamValue]) -> Fetched:
+        """Record the call and return the set JSON.
+
+        Args:
+            url: The URL.
+            params: The query params.
+
+        Returns:
+            The set JSON.
+        """
+        self.calls.append((url, dict(params)))
+        return Fetched(self.data, _FETCHED_AT)
+
+
+def _make_adapter(fake: _FakeHttp) -> MediaWikiAdapter:
+    """Return an adapter that calls the fake.
+
+    Args:
+        fake: The fake client.
+
+    Returns:
+        The adapter.
+    """
+    return MediaWikiAdapter(cast(HttpClient, fake), _API_URL)
+
+
+def _make_page(title: str, index: int = 1) -> JsonObject:
+    """Return one page as the API sends it, with text, image and category.
+
+    Args:
+        title: The page title.
+        index: The page's search rank.
+
+    Returns:
+        The page.
+    """
+    return {
+        "title": title,
+        "index": index,
+        "fullurl": f"https://wiki.test/wiki/{title}",
+        "revisions": [{"slots": {"main": {"content": f"Text of {title}."}}}],
+        "original": {"source": f"https://img.test/{title}.jpg"},
+        "categories": [{"title": "Category:Main Characters"}],
+    }
+
+
+def test_search_page_reads_fields() -> None:
+    """The top hit's title, URL and text are read, from the named wiki."""
+    fake = _FakeHttp({"query": {"pages": [_make_page("Walter White")]}})
+    page = _make_adapter(fake).search_page("breakingbad", "Walt")
+    assert page is not None
+    assert page.source == "fandom"
+    assert page.title == "Walter White"
+    assert page.url == "https://wiki.test/wiki/Walter White"
+    assert page.wikitext == "Text of Walter White."
+    assert page.fetched_at == _FETCHED_AT
+    [(url, params)] = fake.calls
+    assert url == "https://breakingbad.wiki.test/api.php"
+    assert params["generator"] == "search"
+    assert params["gsrsearch"] == "Walt"
+    assert params["gsrlimit"] == 1
+
+
+def test_search_page_without_hits() -> None:
+    """A reply with no "query" key means no match."""
+    fake = _FakeHttp({"batchcomplete": True})
+    assert _make_adapter(fake).search_page("en", "Nothing") is None
+
+
+def test_fetch_page_follows_redirects() -> None:
+    """A title lookup asks the API to follow redirects."""
+    fake = _FakeHttp({"query": {"pages": [_make_page("Breaking Bad season 1")]}})
+    page = _make_adapter(fake).fetch_page("en", "Breaking Bad (season 1)")
+    assert page is not None and page.title == "Breaking Bad season 1"
+    [(_, params)] = fake.calls
+    assert params["titles"] == "Breaking Bad (season 1)"
+    assert params["redirects"] == 1
+
+
+def test_fetch_page_missing() -> None:
+    """A missing page returns None."""
+    fake = _FakeHttp({"query": {"pages": [{"title": "Nope", "missing": True}]}})
+    assert _make_adapter(fake).fetch_page("en", "Nope") is None
+
+
+def test_fetch_photo_reads_image() -> None:
+    """A character page's original image is returned."""
+    fake = _FakeHttp({"query": {"pages": [_make_page("Jimmy McGill")]}})
+    photo = _make_adapter(fake).fetch_photo("breakingbad", "Saul Goodman", ["char"])
+    assert photo is not None
+    assert photo.name == "Jimmy McGill"
+    assert photo.image_url == "https://img.test/Jimmy McGill.jpg"
+    assert photo.url == "https://wiki.test/wiki/Jimmy McGill"
+    [(_, params)] = fake.calls
+    assert params["titles"] == "Saul Goodman"
+    assert params["redirects"] == 1
+
+
+def test_search_photos_filters_and_sorts() -> None:
+    """Pages come back by rank. Ones without an image or category are skipped."""
+    house = {**_make_page("Saul's House", 1), "categories": [{"title": "Houses"}]}
+    no_image = {**_make_page("Saul (Pilot)", 2)}
+    del no_image["original"]
+    pages = [_make_page("Saul Goodman Jr.", 4), _make_page("Jimmy McGill", 3)]
+    fake = _FakeHttp({"query": {"pages": [house, no_image, *pages]}})
+    photos = _make_adapter(fake).search_photos("bb", "Saul", 5, ["CHARACTER"])
+    assert [photo.name for photo in photos] == ["Jimmy McGill", "Saul Goodman Jr."]
+    [(_, params)] = fake.calls
+    assert params["gsrlimit"] == 5
+
+
+def test_invalid_wiki_name() -> None:
+    """A name that could change the host is refused before any call."""
+    fake = _FakeHttp({})
+    with pytest.raises(ProviderError, match="invalid wiki name"):
+        _make_adapter(fake).search_page("evil.test/x#", "Walt")
+    assert fake.calls == []
+
+
+def test_malformed_reply() -> None:
+    """A reply of the wrong shape becomes a ProviderError."""
+    fake = _FakeHttp({"query": {"pages": [{"title": "X", "revisions": []}]}})
+    with pytest.raises(ProviderError, match="unexpected response"):
+        _make_adapter(fake).fetch_page("en", "X")
