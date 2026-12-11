@@ -10,6 +10,20 @@ uv run python -m src.main "Who are the main characters in Breaking Bad?"
 
 Set `GEMINI_API_KEY` in `.env` first. Get one at aistudio.google.com/apikey.
 
+## Serve the chat panel
+
+The web app's chat panel talks to `src/server.py`:
+
+```sh
+uv run uvicorn src.server:build_app --factory --reload --port 8000
+```
+
+`POST /chat` takes `{"message", "session_id"}` and returns
+`{"session_id", "reply"}`. Leave out `session_id` to start a chat; send the
+returned one back to continue it, so the model sees the earlier turns.
+Sessions live in memory and end when the server stops. A 503 means no model
+in `LLM_CHAIN` answered.
+
 ## How it works
 
 `src/main.py` `build_agent()` puts the harness in `agent/` together:

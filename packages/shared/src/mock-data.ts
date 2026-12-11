@@ -80,6 +80,3 @@ export const SUGGESTED_QUERIES: string[] = [
   "Group the characters by allegiance",
   "Explain the rivalry between Mira and Rook",
 ]
-
-export const MOCK_AGENT_REPLY =
-  "This is a mock reply. The agent backend isn't connected yet, so the graph is unchanged."
