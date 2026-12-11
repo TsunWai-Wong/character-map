@@ -25,5 +25,6 @@ def make_settings(**overrides: Any) -> Settings:
         phoenix_collector_endpoint="http://phoenix.test",
         sandbox_proxy_url="http://sandbox-proxy.test:3128",
         sandbox_image="sandbox-test",
+        cors_origins=["http://web.test"],
         **overrides,
     )

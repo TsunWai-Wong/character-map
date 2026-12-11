@@ -85,6 +85,9 @@ class Settings(BaseSettings):
     sandbox_proxy_url: NonBlankStr
     sandbox_image: NonBlankStr
 
+    # From .env: the web app origins that may call the API from a browser
+    cors_origins: list[str]
+
     # From config.toml
     http_timeout_s: PositiveFloat
     http_retries: NonNegativeInt

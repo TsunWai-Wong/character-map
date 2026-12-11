@@ -24,6 +24,27 @@ returned one back to continue it, so the model sees the earlier turns.
 Sessions live in memory and end when the server stops. A 503 means no model
 in `LLM_CHAIN` answered.
 
+`POST /agent` takes an AG-UI `RunAgentInput` and streams the run as SSE
+events while it happens:
+
+```sh
+curl -N localhost:8000/agent -H 'Content-Type: application/json' \
+  -d '{"threadId":"t1","runId":"r1","messages":[{"id":"m1","role":"user","content":"Who are the main characters in Dark?"}]}'
+```
+
+- `threadId` is the session id. Only the last user message is read, because
+  the session keeps the history.
+- The run streams `RUN_STARTED`, then `STEP_STARTED` and `STEP_FINISHED`
+  around each model call.
+- Each tool call is `TOOL_CALL_START`, `TOOL_CALL_ARGS` and `TOOL_CALL_END`,
+  then `TOOL_CALL_RESULT` once the tool has run.
+- The answer comes as one `TEXT_MESSAGE_*` message.
+- The run ends with `RUN_FINISHED`, which carries the run's token `usage`. A
+  failed run ends with `RUN_ERROR` instead.
+- A chat takes one run at a time. A second run on it gets `409` until the
+  first ends, even if the client stopped listening.
+- Browsers may call it only from the origins in `CORS_ORIGINS`.
+
 ## How it works
 
 `src/main.py` `build_agent()` puts the harness in `agent/` together:

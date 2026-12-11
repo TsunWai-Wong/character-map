@@ -3,9 +3,20 @@
 from __future__ import annotations
 
 import json
+import uuid
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING
 
+from ag_ui.core import (
+    BaseEvent,
+    StepFinishedEvent,
+    StepStartedEvent,
+    ToolCallArgsEvent,
+    ToolCallEndEvent,
+    ToolCallResultEvent,
+    ToolCallStartEvent,
+)
 from openinference.semconv.trace import SpanAttributes
 from opentelemetry import context as otel_context
 
@@ -42,6 +53,12 @@ if TYPE_CHECKING:
     from .session import Session
 
 tracer = get_tracer(__name__)
+
+Emit = Callable[[BaseEvent], None]
+
+
+def _drop_event(event: BaseEvent) -> None:
+    """Discard an event, for runs nobody watches."""
 
 
 class AgentLoopError(Exception):
@@ -123,6 +140,7 @@ class Agent:
         max_steps: int | None = None,
         files: list[str] | None = None,
         pending: ChatResponse | None = None,
+        emit: Emit = _drop_event,
     ) -> str:
         """Run until the model gives a final text answer.
 
@@ -133,6 +151,7 @@ class Agent:
             max_steps: Step limit for this run, instead of the configured one.
             files: Attachments for the question.
             pending: A model reply whose tools still need to run.
+            emit: Receives the run's AG-UI events as they happen.
 
         Returns:
             The answer.
@@ -153,7 +172,9 @@ class Agent:
             # Never the attachments: base64 on a span is huge.
             span.set_input(question or state.task)
             try:
-                return self._drive_loop(state, question, steps, span, files, pending)
+                return self._drive_loop(
+                    state, question, steps, span, files, pending, emit
+                )
             except _Halted as halted:
                 return self._finish_run(span, state, halted.reason)
 
@@ -163,6 +184,7 @@ class Agent:
         approved: bool,
         note: str = "",
         max_steps: int | None = None,
+        emit: Emit = _drop_event,
     ) -> str:
         """Answer a pause and continue the run.
 
@@ -171,6 +193,7 @@ class Agent:
             approved: Whether the person approved.
             note: The person's note.
             max_steps: Step limit for this run, instead of the configured one.
+            emit: Receives the run's AG-UI events as they happen.
 
         Returns:
             The answer.
@@ -186,7 +209,7 @@ class Agent:
             "on_resume", state, HumanDecision(approved, paused.key, note)
         )
         return self.run_loop(
-            None, state=state, max_steps=max_steps, pending=paused.pending
+            None, state=state, max_steps=max_steps, pending=paused.pending, emit=emit
         )
 
     def _drive_loop(
@@ -197,6 +220,7 @@ class Agent:
         span: OpenInferenceSpan,
         files: list[str] | None,
         pending: ChatResponse | None,
+        emit: Emit,
     ) -> str:
         """Fire the seams in order. Only this method names the run's seams."""
         if question is not None:
@@ -219,11 +243,11 @@ class Agent:
                 if last_step:
                     state.append_event("before_model", "last_step")
                 response = self._call_model(
-                    state, None if last_step else tool_schemas, span
+                    state, None if last_step else tool_schemas, span, emit
                 )
 
             if response.tool_calls:
-                self._run_tools(state, response)
+                self._run_tools(state, response, emit)
                 continue
 
             answer = response.text or ""
@@ -268,6 +292,7 @@ class Agent:
         state: RunState,
         tool_schemas: list[ToolSchema] | None,
         span: OpenInferenceSpan,
+        emit: Emit,
     ) -> ChatResponse:
         """Make one model call and record its token cost.
 
@@ -275,10 +300,12 @@ class Agent:
             state: The current run.
             tool_schemas: Tools the model may call. None offers no tools.
             span: The run's span.
+            emit: Receives the step's start and end.
 
         Returns:
             The model's reply.
         """
+        emit(StepStartedEvent(step_name="model_call"))
         # Rebuilt each call so a loaded skill or new summary applies at once.
         response = self.llm.send_chat(
             messages=self.context.build_messages(state),
@@ -289,6 +316,7 @@ class Agent:
             tools=tool_schemas,
             text_format=Answer if self.answer_as_claims else None,
         )
+        emit(StepFinishedEvent(step_name="model_call"))
 
         usage = response.usage
         state.append_event(
@@ -325,7 +353,7 @@ class Agent:
             return answer
         return parsed.join_text()
 
-    def _run_tools(self, state: RunState, response: ChatResponse) -> None:
+    def _run_tools(self, state: RunState, response: ChatResponse, emit: Emit) -> None:
         """Consult on a whole batch of tool calls, then run it.
 
         Consulting comes first because a pause halfway would leave calls
@@ -334,6 +362,7 @@ class Agent:
         Args:
             state: The current run.
             response: The model reply with the tool calls.
+            emit: Receives each call and its result.
 
         Raises:
             RunPaused: A middleware wants a human.
@@ -356,6 +385,14 @@ class Agent:
                 tool_calls=response.tool_calls,
             ),
         )
+        for call in response.tool_calls:
+            emit(ToolCallStartEvent(tool_call_id=call.id, tool_call_name=call.name))
+            emit(
+                ToolCallArgsEvent(
+                    tool_call_id=call.id, delta=json.dumps(call.arguments)
+                )
+            )
+            emit(ToolCallEndEvent(tool_call_id=call.id))
         # Claimed before running, so each tool span can show its ID.
         evidence_ids = [
             state.event_store.claim_evidence_id() for _ in response.tool_calls
@@ -378,6 +415,11 @@ class Agent:
                 key=call.name,
                 call_id=call.id,
                 evidence_id=evidence_id,
+            )
+            emit(
+                ToolCallResultEvent(
+                    message_id=uuid.uuid4().hex, tool_call_id=call.id, content=output
+                )
             )
 
     def _execute_calls(
