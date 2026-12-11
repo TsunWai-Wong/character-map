@@ -1,15 +1,19 @@
 "use client"
 
 import { useState, useTransition } from "react"
+import { HttpAgent } from "@ag-ui/client"
 import { ChevronLeft, ChevronRight, Sparkles } from "lucide-react"
 
 import { Button } from "@workspace/ui/components/button"
 import { cn } from "@workspace/ui/lib/utils"
 
-import { askAgent } from "./actions"
 import { AgentComposer, FADE_IN, FADE_OUT } from "./agent-composer"
 import { ChatMessages } from "./chat-messages"
 import type { ChatMessage } from "./types"
+
+// POST /agent in apps/api/src/server.py.
+const AGENT_URL = `${process.env.NEXT_PUBLIC_AGENT_API_URL}/agent`
+const FAILED = "The agent couldn't answer. Try again."
 
 // The chat panel on the right. Its top bar can minimize it: the panel shrinks
 // into its corner, leaving just the toggle, while the message box floats to the
@@ -23,8 +27,11 @@ function AgentPanel({
   contextWindow: number
   suggestedQueries: string[]
 }) {
+  // One agent per chat. Its thread id is the chat's session on the server.
+  const [agent] = useState(() => new HttpAgent({ url: AGENT_URL }))
   const [messages, setMessages] = useState<ChatMessage[]>([])
-  const [sessionId, setSessionId] = useState<string | null>(null)
+  // What the agent is doing during a run, such as "Reading the plot…".
+  const [status, setStatus] = useState<string | null>(null)
   const [draft, setDraft] = useState("")
   const [minimized, setMinimized] = useState(false)
   const [isPending, startTransition] = useTransition()
@@ -35,23 +42,48 @@ function AgentPanel({
     4 /
     contextWindow
 
+  function add(role: ChatMessage["role"], text: string) {
+    setMessages((current) => [
+      ...current,
+      { id: crypto.randomUUID(), role, text },
+    ])
+  }
+
   function send(text: string) {
     const prompt = text.trim()
     if (!prompt || isPending) return
 
     setDraft("")
     setMinimized(false)
-    setMessages((current) => [
-      ...current,
-      { id: crypto.randomUUID(), role: "user", text: prompt },
-    ])
+    add("user", prompt)
+    agent.addMessage({ id: crypto.randomUUID(), role: "user", content: prompt })
+    setStatus("Thinking…")
+    // Each tool call's step, added once its result arrives.
+    const steps = new Map<string, string>()
     startTransition(async () => {
-      const reply = await askAgent(prompt, sessionId)
-      setSessionId(reply.sessionId)
-      setMessages((current) => [
-        ...current,
-        { id: crypto.randomUUID(), role: "agent", text: reply.text },
-      ])
+      try {
+        await agent.runAgent(
+          {},
+          {
+            onStepStartedEvent: () => setStatus("Thinking…"),
+            onToolCallStartEvent: ({ event }) =>
+              setStatus(toolStatus(event.toolCallName)),
+            onToolCallEndEvent: ({ event, toolCallName, toolCallArgs }) => {
+              steps.set(event.toolCallId, stepLabel(toolCallName, toolCallArgs))
+            },
+            onToolCallResultEvent: ({ event }) =>
+              add("step", steps.get(event.toolCallId) ?? ""),
+            onTextMessageStartEvent: () => setStatus(null),
+            onTextMessageEndEvent: ({ textMessageBuffer }) =>
+              add("agent", textMessageBuffer),
+            onRunErrorEvent: () => add("agent", FAILED),
+          }
+        )
+      } catch {
+        // The request or its stream failed. A RUN_ERROR comes as an event.
+        add("agent", FAILED)
+      }
+      setStatus(null)
     })
   }
 
@@ -92,7 +124,7 @@ function AgentPanel({
               minimized ? FADE_OUT : FADE_IN
             )}
           >
-            <ChatMessages messages={messages} isPending={isPending} />
+            <ChatMessages messages={messages} status={status} />
 
             {/* Suggestions only fill the empty state, leaving the chat more room. */}
             <div className="flex flex-col gap-0.5 px-4">
@@ -125,6 +157,18 @@ function AgentPanel({
       />
     </>
   )
+}
+
+// The status line while a server tool runs.
+function toolStatus(name: string) {
+  return name === "find_plot" ? "Reading the plot…" : `Using ${name}…`
+}
+
+// The step left in the chat once the tool has run.
+function stepLabel(name: string, args: Record<string, unknown>) {
+  return name === "find_plot"
+    ? `Read the plot of ${String(args.title)}`
+    : `Used ${name}`
 }
 
 export { AgentPanel }

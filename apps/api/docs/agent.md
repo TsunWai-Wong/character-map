@@ -18,12 +18,6 @@ The web app's chat panel talks to `src/server.py`:
 uv run uvicorn src.server:build_app --factory --reload --port 8000
 ```
 
-`POST /chat` takes `{"message", "session_id"}` and returns
-`{"session_id", "reply"}`. Leave out `session_id` to start a chat; send the
-returned one back to continue it, so the model sees the earlier turns.
-Sessions live in memory and end when the server stops. A 503 means no model
-in `LLM_CHAIN` answered.
-
 `POST /agent` takes an AG-UI `RunAgentInput` and streams the run as SSE
 events while it happens:
 
@@ -32,8 +26,10 @@ curl -N localhost:8000/agent -H 'Content-Type: application/json' \
   -d '{"threadId":"t1","runId":"r1","messages":[{"id":"m1","role":"user","content":"Who are the main characters in Dark?"}]}'
 ```
 
-- `threadId` is the session id. Only the last user message is read, because
-  the session keeps the history.
+- `threadId` is the session id. A new one starts a chat; sending it again
+  continues that chat, so the model sees the earlier turns. Sessions live in
+  memory and end when the server stops.
+- Only the last user message is read, because the session keeps the history.
 - The run streams `RUN_STARTED`, then `STEP_STARTED` and `STEP_FINISHED`
   around each model call.
 - Each tool call is `TOOL_CALL_START`, `TOOL_CALL_ARGS` and `TOOL_CALL_END`,

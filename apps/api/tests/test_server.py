@@ -1,4 +1,4 @@
-"""Tests that the server answers, streams runs and keeps each chat's session."""
+"""Tests that the server streams runs and keeps each chat's session."""
 
 import json
 from typing import Any
@@ -7,10 +7,9 @@ import pytest
 from fastapi.testclient import TestClient
 
 from agent.agent import Agent, Emit
-from agent.event_store import RunState
+from agent.event_store import EventStore, RunState
 from agent.models import Usage
 from agent.providers import AllModelsFailed, ChatResponse, GeminiProvider, ToolCall
-from agent.session import Session
 from agent.tool_registry import ToolSchema
 from src.config import Settings
 from src.main import build_agent
@@ -42,41 +41,23 @@ def _stream_run(client: TestClient) -> list[dict[str, Any]]:
     ]
 
 
-def test_chat_reuses_session(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A reply carries a session id, and sending it back continues that session."""
-    seen: list[str] = []
+def test_agent_keeps_one_session_per_thread(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Runs on the same thread share its session; another thread gets its own."""
+    seen: list[EventStore] = []
 
-    def run_loop(self: Agent, question: str, *, session: Session) -> str:
-        seen.append(session.id)
-        return f"answer to {question}"
-
-    monkeypatch.setattr(Agent, "run_loop", run_loop)
-    client = _make_client(make_settings())
-
-    first = client.post("/chat", json={"message": "Who is in Dark?"}).json()
-    second = client.post(
-        "/chat", json={"message": "And Jonas?", "session_id": first["session_id"]}
-    ).json()
-
-    assert first["reply"] == "answer to Who is in Dark?"
-    assert second["session_id"] == first["session_id"]
-    assert seen == [first["session_id"], first["session_id"]]
-
-
-def test_chat_returns_503_when_no_model_answers(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A chain with no working model is a 503, not a crash."""
-
-    def run_loop(self: Agent, question: str, *, session: Session) -> str:
-        raise AllModelsFailed([])
+    def run_loop(self: Agent, question: str, *, state: RunState, emit: Emit) -> str:
+        seen.append(state.event_store)
+        return "done"
 
     monkeypatch.setattr(Agent, "run_loop", run_loop)
     client = _make_client(make_settings())
 
-    response = client.post("/chat", json={"message": "Who is in Dark?"})
+    client.post("/agent", json=_run_input())
+    client.post("/agent", json=_run_input())
+    client.post("/agent", json={**_run_input(), "threadId": "chat-2"})
 
-    assert response.status_code == 503
+    assert seen[0] is seen[1]
+    assert seen[2] is not seen[0]
 
 
 def test_agent_streams_run_in_order(monkeypatch: pytest.MonkeyPatch) -> None:

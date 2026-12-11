@@ -12,15 +12,11 @@ export type RoleIconGroup = {
 
 export type CharacterNodeType = Node<GraphNode["data"], "character">
 
+// A line in the chat. A step is a tool call the agent finished, such as
+// "Read the plot of Dark".
 export type ChatMessage = {
   id: string
-  role: "user" | "agent"
-  text: string
-}
-
-// The agent's answer, and the session to send the next message to.
-export type AgentReply = {
-  sessionId: string | null
+  role: "user" | "agent" | "step"
   text: string
 }
 
