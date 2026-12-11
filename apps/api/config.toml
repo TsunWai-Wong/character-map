@@ -1,0 +1,51 @@
+# Application tuning. Keys match the Settings fields in src/config.py.
+# Secrets and per-machine values go in .env.
+
+# HTTP
+http_timeout_s = 15.0
+http_retries = 2
+http_backoff_s = 1.0
+# Wikipedia sends Retry-After: 3 when it rate limits.
+http_max_retry_wait_s = 10.0
+cache_dir = ".cache/http"
+
+# How long responses stay fresh, in seconds. 0 turns caching off.
+cache_ttl_wikipedia_s = 86400
+cache_ttl_fandom_s = 86400
+cache_ttl_tvmaze_s = 86400
+
+# The minimum seconds between calls to one API.
+rate_interval_wikipedia_s = 0.5
+rate_interval_fandom_s = 0.5
+# TVmaze allows 20 calls every 10 seconds.
+rate_interval_tvmaze_s = 0.5
+
+# Wikipedia
+wikipedia_language = "en"
+# Added to the title, so search only finds the right kind of article.
+wikipedia_search_filters = { movie = 'hastemplate:"Infobox film"', series = 'hastemplate:"Infobox television"' }
+
+# Plots. Section names are matched without case, best first.
+plot_section_names = [
+    "Plot",
+    "Synopsis",
+    "Premise",
+    "Summary",
+    "Overview",
+    "Season synopses",
+    "Series synopses",
+]
+episode_section_names = ["Episodes"]
+# The word before the number in a heading such as "Season 2 (2009)".
+season_heading_words = ["Season", "Series"]
+plot_text_max_chars = 8000
+plot_seasons_max = 5
+plot_episodes_max = 60
+
+# Character photos
+fandom_search_limit = 3
+# A Fandom page counts as a character's if one of its categories contains
+# one of these words, without case. Most wikis say "Characters"; Game of
+# Thrones and Harry Potter say "Individuals".
+fandom_character_categories = ["character", "individual"]
+photo_characters_max = 20
