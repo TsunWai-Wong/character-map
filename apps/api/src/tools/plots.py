@@ -1,0 +1,57 @@
+"""The tool that finds a movie's or series' plot."""
+
+from collections.abc import Callable
+
+from src.config import MediaKind
+from src.services.plots import PlotService
+
+
+def build_plot_tools(plots: PlotService) -> list[Callable[..., str]]:
+    """Build the plot tools.
+
+    Args:
+        plots: The service behind the tools.
+
+    Returns:
+        The tools.
+    """
+
+    def find_plot(
+        title: str,
+        kind: MediaKind,
+        season_start: int | None = None,
+        season_end: int | None = None,
+        episode_start: int | None = None,
+        episode_end: int | None = None,
+        fandom_wiki: str | None = None,
+    ) -> str:
+        """Find the plot of a movie or series from Wikipedia, or Fandom if
+        Wikipedia has none. For a series, also find each episode's summary,
+        for all seasons or only a range of seasons or episodes.
+
+        Args:
+            title: The movie or series name, such as "Breaking Bad".
+            kind: movie or series.
+            season_start: Series only. The first season to include.
+            season_end: Series only. The last season. Defaults to
+                season_start, so give only season_start for one season.
+            episode_start: Series only. The first episode of each season.
+            episode_end: Series only. The last episode. Defaults to
+                episode_start.
+            fandom_wiki: The Fandom wiki's subdomain, such as "breakingbad".
+                Guessed from the title if not given.
+
+        Returns:
+            The plot and episode summaries as ToolResult JSON.
+        """
+        return plots.find_plot(
+            title,
+            kind,
+            season_start,
+            season_end,
+            episode_start,
+            episode_end,
+            fandom_wiki,
+        ).model_dump_json()
+
+    return [find_plot]
