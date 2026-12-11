@@ -164,7 +164,8 @@ class GeminiProvider:
                 "parts": [
                     {
                         "function_response": {
-                            # Gemini pairs results by name, not id.
+                            # Gemini 3 pairs results by id, older models by name.
+                            "id": result.call_id,
                             "name": result.name,
                             "response": {"output": result.output},
                         }
@@ -178,7 +179,11 @@ class GeminiProvider:
                 parts.append({"text": message.text})
             for call in message.tool_calls:
                 part: JsonObject = {
-                    "function_call": {"name": call.name, "args": call.arguments}
+                    "function_call": {
+                        "id": call.id,
+                        "name": call.name,
+                        "args": call.arguments,
+                    }
                 }
                 # Gemini 3 rejects a call sent back without its signature.
                 if call.signature:
@@ -219,7 +224,7 @@ class GeminiProvider:
 
     @staticmethod
     def _build_call_id(index: int, args: JsonObject) -> str:
-        """Derive a call ID, because Gemini sends none.
+        """Derive a call ID for models that send none.
 
         Args:
             index: The call's position in the response.
@@ -242,7 +247,8 @@ class GeminiProvider:
         texts = [p.text for p in parts if p.text]
         tool_calls = [
             ToolCall(
-                id=GeminiProvider._build_call_id(index, p.function_call.args or {}),
+                id=p.function_call.id
+                or GeminiProvider._build_call_id(index, p.function_call.args or {}),
                 name=p.function_call.name or "",
                 arguments=p.function_call.args or {},
                 signature=base64.b64encode(p.thought_signature).decode()
