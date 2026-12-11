@@ -57,6 +57,11 @@ photo_characters_max = 20
 agent_max_steps = 8
 prompts_dir = "prompts"
 
+# Chat titles
+chat_title_max_chars = 40
+# Per attempt. The run stays open until the title arrives or fails.
+chat_title_timeout_seconds = 10.0
+
 # Models. These are the defaults for each entry of LLM_CHAIN.
 llm_max_attempts = 3
 llm_timeout_seconds = 60.0

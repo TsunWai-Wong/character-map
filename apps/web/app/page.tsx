@@ -1,10 +1,6 @@
 import { ReactFlowProvider } from "@xyflow/react"
 
-import {
-  CHAT_TITLE,
-  GRAPH,
-  SUGGESTED_QUERIES,
-} from "@workspace/shared/mock-data"
+import { GRAPH, SUGGESTED_QUERIES } from "@workspace/shared/mock-data"
 
 import { AgentPanel } from "./agent-panel"
 import { Board } from "./board"
@@ -17,10 +13,7 @@ export default function Page() {
         <Board initialNodes={GRAPH.nodes} initialEdges={GRAPH.edges} />
       </ReactFlowProvider>
       <GraphTitle initialTitle={GRAPH.title} />
-      <AgentPanel
-        chatTitle={CHAT_TITLE}
-        suggestedQueries={SUGGESTED_QUERIES}
-      />
+      <AgentPanel suggestedQueries={SUGGESTED_QUERIES} />
     </main>
   )
 }

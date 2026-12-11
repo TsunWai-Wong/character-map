@@ -127,6 +127,10 @@ class Settings(BaseSettings):
     evaluator_max_attempts: PositiveInt
     evaluator_backoff_seconds: NonNegativeFloat
 
+    # From config.toml: chat titles
+    chat_title_max_chars: PositiveInt
+    chat_title_timeout_seconds: PositiveFloat
+
     # From config.toml: guardrails
     guard_injection_threshold: Probability
     guard_off_topic_threshold: Probability

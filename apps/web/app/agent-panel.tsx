@@ -18,15 +18,11 @@ const FAILED = "The agent couldn't answer. Try again."
 // The chat panel on the right. Its top bar can minimize it: the panel shrinks
 // into its corner, leaving just the toggle, while the message box floats to the
 // bottom centre (see agent-composer.tsx). Sending a message opens it again.
-function AgentPanel({
-  chatTitle,
-  suggestedQueries,
-}: {
-  chatTitle: string
-  suggestedQueries: string[]
-}) {
+function AgentPanel({ suggestedQueries }: { suggestedQueries: string[] }) {
   // One agent per chat. Its thread id is the chat's session on the server.
   const [agent] = useState(() => new HttpAgent({ url: AGENT_URL }))
+  // The model names the chat during its first run.
+  const [title, setTitle] = useState("New chat")
   const [messages, setMessages] = useState<ChatMessage[]>([])
   // What the agent is doing during a run, such as "Reading the plot…".
   const [status, setStatus] = useState<string | null>(null)
@@ -68,6 +64,7 @@ function AgentPanel({
             onToolCallResultEvent: ({ event }) =>
               add("step", steps.get(event.toolCallId) ?? ""),
             onCustomEvent: ({ event }) => {
+              if (event.name === "chat_title") setTitle(event.value as string)
               if (event.name !== "context_usage") return
               const usage = event.value as ContextUsage
               setContextUsed(usage.used / usage.window)
@@ -113,7 +110,7 @@ function AgentPanel({
                 minimized ? FADE_OUT : FADE_IN
               )}
             >
-              {chatTitle}
+              {title}
             </h2>
           </header>
 

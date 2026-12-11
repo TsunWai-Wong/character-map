@@ -70,8 +70,6 @@ export const GRAPH: Graph = {
   ],
 }
 
-export const CHAT_TITLE = "New chat"
-
 export const SUGGESTED_QUERIES: string[] = [
   "Add each character's family",
   "Group the characters by allegiance",

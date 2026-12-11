@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 
 from agent.agent import Agent, Emit
 from agent.event_store import EventStore, RunState
-from agent.models import Usage
+from agent.models import StructuredResponse, Usage
 from agent.providers import (
     AllModelsFailed,
     ChatResponse,
@@ -19,13 +19,28 @@ from agent.providers import (
 )
 from src.config import Settings
 from src.main import build_agent
-from src.server import create_app
+from src.server import ChatTitle, create_app
 from tests.fakes import make_settings
+
+
+@pytest.fixture(autouse=True)
+def title_calls(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Fail every title call, and return the prompts they were sent."""
+    prompts: list[str] = []
+
+    def generate_response(
+        self: GeminiProvider, system: str, prompt: str, *args: object, **kwargs: object
+    ) -> StructuredResponse[ChatTitle]:
+        prompts.append(prompt)
+        raise ValueError("no title")
+
+    monkeypatch.setattr(GeminiProvider, "generate_response", generate_response)
+    return prompts
 
 
 def _make_client(settings: Settings) -> TestClient:
     """Serve the agent built from the settings."""
-    return TestClient(create_app(build_agent(settings), settings.cors_origins))
+    return TestClient(create_app(build_agent(settings), settings))
 
 
 def _serve_scripted_agent(
@@ -57,7 +72,7 @@ def _serve_scripted_agent(
     )
     agent = build_agent(settings)
     agent.tools.register_tool("find_plot", find_plot)
-    return TestClient(create_app(agent, settings.cors_origins))
+    return TestClient(create_app(agent, settings))
 
 
 def _run_input() -> dict[str, Any]:
@@ -181,6 +196,43 @@ def test_context_usage_drops_on_the_call_after_compaction(
     used = [event["value"]["used"] for event in events if event["type"] == "CUSTOM"]
     assert replies == []
     assert used[1] < used[0]
+
+
+def test_first_run_names_chat(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The first run sends a title, cut to the limit, before the run ends."""
+
+    def generate_response(
+        self: GeminiProvider, *args: object, **kwargs: object
+    ) -> StructuredResponse[ChatTitle]:
+        return StructuredResponse(
+            output=ChatTitle(title="Dark main characters"), model="test", usage=None
+        )
+
+    client = _serve_scripted_agent(
+        monkeypatch, lambda messages: ChatResponse(text="done"), chat_title_max_chars=9
+    )
+    monkeypatch.setattr(GeminiProvider, "generate_response", generate_response)
+
+    first, second = _stream_run(client), _stream_run(client)
+
+    titles = [event["value"] for event in first if event["type"] == "CUSTOM"]
+    assert titles == ["Dark main"]
+    assert first[-1]["type"] == "RUN_FINISHED"
+    assert "CUSTOM" not in [event["type"] for event in second]
+
+
+def test_failed_title_is_not_retried(
+    monkeypatch: pytest.MonkeyPatch, title_calls: list[str]
+) -> None:
+    """A failed title call leaves the run alone, and later runs don't try again."""
+    client = _serve_scripted_agent(
+        monkeypatch, lambda messages: ChatResponse(text="done")
+    )
+
+    for events in (_stream_run(client), _stream_run(client)):
+        assert "CUSTOM" not in [event["type"] for event in events]
+        assert events[-1]["type"] == "RUN_FINISHED"
+    assert title_calls == ["Who is in Dark?"]
 
 
 def test_agent_ends_with_run_error_when_no_model_answers(

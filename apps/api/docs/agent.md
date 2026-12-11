@@ -35,6 +35,9 @@ curl -N localhost:8000/agent -H 'Content-Type: application/json' \
 - After each model call, `CUSTOM` `context_usage` carries `{ used, window }`:
   that call's total tokens and the model's token budget. It drops on the
   first call after `ContextBudget` summarizes older runs.
+- A chat's first run also sends `CUSTOM` `chat_title`, a short title for the
+  chat, as soon as the model has written it. If that fails, the run goes on
+  without one, and later runs don't try again.
 - Each tool call is `TOOL_CALL_START`, `TOOL_CALL_ARGS` and `TOOL_CALL_END`,
   then `TOOL_CALL_RESULT` once the tool has run.
 - The answer comes as one `TEXT_MESSAGE_*` message.
