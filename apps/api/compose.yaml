@@ -1,0 +1,22 @@
+# Local Phoenix for agent traces. See docs/agent.md.
+name: gen-ui
+
+services:
+  phoenix:
+    # Same version as music-agent, so the shared database is not migrated
+    # past what that project runs.
+    image: arizephoenix/phoenix:version-21.0.0
+    # Local only, so auth is off and the port is not exposed to the network.
+    ports:
+      - "127.0.0.1:6006:6006"
+    environment:
+      PHOENIX_ENABLE_AUTH: "false"
+      PHOENIX_WORKING_DIR: /mnt/data
+    volumes:
+      - phoenix-data:/mnt/data
+
+volumes:
+  # Reuse the music-agent volume, so its traces stay.
+  phoenix-data:
+    external: true
+    name: music-agent_phoenix-data

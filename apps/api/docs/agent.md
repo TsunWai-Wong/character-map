@@ -76,7 +76,11 @@ These parts load and type-check, but `build_agent()` does not add them:
 Tracing is on when Phoenix answers at `PHOENIX_COLLECTOR_ENDPOINT`:
 
 ```sh
-uvx arize-phoenix serve
+docker compose up -d phoenix
 ```
+
+Open Phoenix at http://localhost:6006. It keeps its data in the
+`music-agent_phoenix-data` volume, so stop the music-agent Phoenix first:
+both use port 6006 and the same database.
 
 Each run shows `run_loop`, its `llm.chat` calls and the tool spans.
