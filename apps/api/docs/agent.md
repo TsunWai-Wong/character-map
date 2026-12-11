@@ -15,8 +15,10 @@ Set `GEMINI_API_KEY` in `.env` first. Get one at aistudio.google.com/apikey.
 `src/main.py` `build_agent()` puts the harness in `agent/` together:
 
 1. **Prompt.** `prompts/character_graph.md` tells the model to call
-   `find_plot`, pick the main characters, call `find_character_photos` once,
-   and answer in a fixed Markdown shape.
+   `find_plot`, list every character the plot or cast list names, call
+   `find_character_photos` once, and answer in a fixed Markdown shape. Each
+   edge must read as a sentence the tool text states, such as "Saito hires
+   Cobb".
 2. **Tools.** The two tools in `docs/movie_tools.md`.
 3. **Models.** `LLMService` tries `LLM_CHAIN` in order. A model that is rate
    limited rests for `llm_unavailable_rest_seconds`, and the next one answers.

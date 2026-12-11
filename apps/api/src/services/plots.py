@@ -1,6 +1,7 @@
-"""Find the plot of a movie or series, and a series' episode summaries."""
+"""Find the plot and cast of a movie or series, and a series' episodes."""
 
 import re
+from collections.abc import Sequence
 from functools import partial
 
 from src.adapters.mediawiki import MediaWikiAdapter
@@ -19,8 +20,9 @@ from src.services.wikitext import (
 class PlotService:
     """Reads plots from Wikipedia, falling back to Fandom.
 
-    Episode summaries come from the episode tables on Wikipedia's list of
-    episodes, or on each season's page when the list pulls those in.
+    The cast list comes from the Wikipedia article only. Episode summaries
+    come from the episode tables on Wikipedia's list of episodes, or on each
+    season's page when the list pulls those in.
     """
 
     def __init__(
@@ -42,10 +44,12 @@ class PlotService:
             kind: text for kind, text in settings.wikipedia_search_filters.items()
         }
         self._plot_sections = settings.plot_section_names
+        self._cast_sections = settings.cast_section_names
         self._episode_sections = settings.episode_section_names
         words = "|".join(re.escape(word) for word in settings.season_heading_words)
         self._season_heading = re.compile(rf"(?:{words})\s+(\d+)\b", re.I)
         self._text_max_chars = settings.plot_text_max_chars
+        self._cast_max_chars = settings.cast_text_max_chars
         self._seasons_max = settings.plot_seasons_max
         self._episodes_max = settings.plot_episodes_max
 
@@ -59,7 +63,7 @@ class PlotService:
         episode_end: int | None = None,
         fandom_wiki: str | None = None,
     ) -> ToolResult[Plot | EpisodePlot]:
-        """Find a plot and, for a series, its episode summaries.
+        """Find a plot and cast list and, for a series, its episode summaries.
 
         Args:
             title: The movie or series name.
@@ -72,8 +76,8 @@ class PlotService:
             fandom_wiki: The Fandom subdomain. Guessed from the title if None.
 
         Returns:
-            The plot, then the episodes in order. Sources that failed become
-            warnings.
+            The plot, then the cast list, then the episodes in order. Sources
+            that failed become warnings.
         """
         if kind not in self._search_filters:
             kinds = ", ".join(self._search_filters)
@@ -89,7 +93,7 @@ class PlotService:
             self._wikipedia.source, partial(self._find_article, title, kind)
         )
         attempts: list[Attempt[object]] = [article]
-        plots = [plot for plot in map(self._read_plot, article.items) if plot]
+        plots = self._read_parts(article.items, self._plot_sections)
         if not plots:
             wiki = fandom_wiki or guess_fandom_wiki(title)
             fandom = try_fetch(
@@ -101,7 +105,11 @@ class PlotService:
             notes.append(
                 "No plot section found. Check the title and kind, or pass fandom_wiki."
             )
-        items: list[Plot | EpisodePlot] = [self._cut_text(p, notes) for p in plots]
+        casts = self._read_parts(article.items, self._cast_sections)
+        items: list[Plot | EpisodePlot] = [
+            *(self._cut_text(p, self._text_max_chars, notes) for p in plots),
+            *(self._cut_text(c, self._cast_max_chars, notes) for c in casts),
+        ]
 
         if kind == "series" and article.items:
             found = self._find_episodes(
@@ -143,45 +151,54 @@ class PlotService:
             ProviderError: The call failed or the wiki does not exist.
         """
         page = self._fandom.search_page(wiki, title)
-        plot = self._read_plot(page) if page else None
-        return [plot] if plot else []
+        return self._read_parts([page], self._plot_sections) if page else []
 
-    def _read_plot(self, page: WikiPage) -> Plot | None:
-        """Read the first plot section of a page.
+    @staticmethod
+    def _read_parts(pages: Sequence[WikiPage], names: list[str]) -> list[Plot]:
+        """Read the first section with one of the names from each page.
 
         Args:
-            page: The page.
+            pages: The pages.
+            names: The section headings to look for, best first.
 
         Returns:
-            The plot as plain text, or None if the page has no plot section.
+            One section per page that has one, as plain text.
         """
-        section = read_section(page.wikitext, self._plot_sections)
-        text = clean_wikitext(section.body) if section else ""
-        if not section or not text:
-            return None
-        return Plot(
-            source=page.source,
-            url=page.url,
-            fetched_at=page.fetched_at,
-            title=page.title,
-            section=section.heading,
-            text=text,
-        )
+        parts = []
+        for page in pages:
+            section = read_section(page.wikitext, names)
+            text = clean_wikitext(section.body) if section else ""
+            if section and text:
+                parts.append(
+                    Plot(
+                        source=page.source,
+                        url=page.url,
+                        fetched_at=page.fetched_at,
+                        title=page.title,
+                        section=section.heading,
+                        text=text,
+                    )
+                )
+        return parts
 
-    def _cut_text(self, plot: Plot, notes: list[str]) -> Plot:
-        """Cut a plot to the longest text the model is shown.
+    @staticmethod
+    def _cut_text(part: Plot, max_chars: int, notes: list[str]) -> Plot:
+        """Cut a section to the longest text the model is shown.
 
         Args:
-            plot: The plot.
+            part: The section.
+            max_chars: The longest text kept.
             notes: Gets a note if the text is cut.
 
         Returns:
-            The plot, cut if it was too long.
+            The section, cut if it was too long.
         """
-        if len(plot.text) <= self._text_max_chars:
-            return plot
-        notes.append(f"The plot was cut to its first {self._text_max_chars} chars.")
-        return plot.model_copy(update={"text": plot.text[: self._text_max_chars]})
+        if len(part.text) <= max_chars:
+            return part
+        notes.append(
+            f"The {part.section} section was cut to its first {max_chars} chars."
+        )
+        return part.model_copy(update={"text": part.text[:max_chars]})
 
     def _find_episodes(
         self,

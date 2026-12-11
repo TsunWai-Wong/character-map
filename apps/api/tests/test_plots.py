@@ -288,7 +288,39 @@ def test_plot_text_limit() -> None:
     result = _make_service(wikipedia, plot_text_max_chars=5).find_plot("Mini", "movie")
     [plot] = result.items
     assert isinstance(plot, Plot) and plot.text == "A dis"
-    assert result.warnings == ["The plot was cut to its first 5 chars."]
+    assert result.warnings == ["The Premise section was cut to its first 5 chars."]
+
+
+def test_movie_reads_cast_after_plot() -> None:
+    """The article's cast list follows the plot, with its subsections."""
+    page = """== Plot ==
+Cobb plants an idea.
+== Cast ==
+* [[Leonardo DiCaprio]] as Dom Cobb, a thief
+=== Supporting ===
+* [[Michael Caine]] as Stephen Miles, Cobb's father-in-law
+"""
+    wikipedia = _FakeWiki("wikipedia", {"Inception": page}, search_hit="Inception")
+    result = _make_service(wikipedia).find_plot("Inception", "movie")
+    plot, cast_list = result.items
+    assert isinstance(plot, Plot) and isinstance(cast_list, Plot)
+    assert plot.section == "Plot"
+    assert cast_list.section == "Cast"
+    assert cast_list.text == (
+        "* Leonardo DiCaprio as Dom Cobb, a thief\n\n"
+        "Supporting\n"
+        "* Michael Caine as Stephen Miles, Cobb's father-in-law"
+    )
+
+
+def test_cast_text_limit() -> None:
+    """A long cast list is cut, with a note."""
+    page = "== Plot ==\nA heist.\n== Cast ==\n* Someone as Somebody\n"
+    wikipedia = _FakeWiki("wikipedia", {"Heist": page}, search_hit="Heist")
+    result = _make_service(wikipedia, cast_text_max_chars=4).find_plot("Heist", "movie")
+    cast_list = result.items[1]
+    assert isinstance(cast_list, Plot) and cast_list.text == "* So"
+    assert result.warnings == ["The Cast section was cut to its first 4 chars."]
 
 
 def test_every_source_failed() -> None:

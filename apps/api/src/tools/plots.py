@@ -1,4 +1,4 @@
-"""The tool that finds a movie's or series' plot."""
+"""The tool that finds a movie's or series' plot and cast."""
 
 from collections.abc import Callable
 
@@ -25,9 +25,10 @@ def build_plot_tools(plots: PlotService) -> list[Callable[..., str]]:
         episode_end: int | None = None,
         fandom_wiki: str | None = None,
     ) -> str:
-        """Find the plot of a movie or series from Wikipedia, or Fandom if
-        Wikipedia has none. For a series, also find each episode's summary,
-        for all seasons or only a range of seasons or episodes.
+        """Find the plot and cast list of a movie or series from Wikipedia,
+        or the plot from Fandom if Wikipedia has none. For a series, also find
+        each episode's summary, for all seasons or only a range of seasons or
+        episodes.
 
         Args:
             title: The movie or series name, such as "Breaking Bad".
@@ -42,7 +43,8 @@ def build_plot_tools(plots: PlotService) -> list[Callable[..., str]]:
                 Guessed from the title if not given.
 
         Returns:
-            The plot and episode summaries as ToolResult JSON.
+            The plot, the cast list and the episode summaries as ToolResult
+            JSON.
         """
         return plots.find_plot(
             title,

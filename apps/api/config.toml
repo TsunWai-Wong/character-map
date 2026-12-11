@@ -36,9 +36,12 @@ plot_section_names = [
     "Series synopses",
 ]
 episode_section_names = ["Episodes"]
+# The cast list names side characters that the plot leaves out.
+cast_section_names = ["Cast", "Cast and characters", "Characters", "Voice cast"]
 # The word before the number in a heading such as "Season 2 (2009)".
 season_heading_words = ["Season", "Series"]
 plot_text_max_chars = 8000
+cast_text_max_chars = 8000
 plot_seasons_max = 5
 plot_episodes_max = 60
 
@@ -79,8 +82,8 @@ grounding_max_rounds = 1
 review_agent_name = "reviewer"
 review_max_rounds = 2
 review_fail_open = true
-# find_plot returns up to plot_text_max_chars plus episode summaries.
-tool_output_max_chars = 12000
+# find_plot returns its plot and cast text, then episode summaries.
+tool_output_max_chars = 16000
 # Each rule is { pattern = "<regex>", reason = "<why>" }, matched against
 # "<tool name> <JSON arguments>".
 tool_blocked_rules = []

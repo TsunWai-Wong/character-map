@@ -100,9 +100,11 @@ class Settings(BaseSettings):
     wikipedia_language: NonBlankStr
     wikipedia_search_filters: dict[MediaKind, NonBlankStr]
     plot_section_names: list[NonBlankStr]
+    cast_section_names: list[NonBlankStr]
     episode_section_names: list[NonBlankStr]
     season_heading_words: list[NonBlankStr]
     plot_text_max_chars: PositiveInt
+    cast_text_max_chars: PositiveInt
     plot_seasons_max: PositiveInt
     plot_episodes_max: PositiveInt
     fandom_search_limit: PositiveInt

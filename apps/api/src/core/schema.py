@@ -47,7 +47,7 @@ class CharacterPhoto(Photo):
 
 
 class Plot(Item):
-    """A plot summary from one article. `url` is the article."""
+    """A plot or cast section from one article. `url` is the article."""
 
     title: str
     section: str
