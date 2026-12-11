@@ -1,0 +1,66 @@
+# The character-graph agent
+
+Ask about a movie or series. The agent answers with a Mermaid graph of the
+main characters and their relations, then a list of each character's image
+URL.
+
+```sh
+uv run python -m src.main "Who are the main characters in Breaking Bad?"
+```
+
+Set `GEMINI_API_KEY` in `.env` first. Get one at aistudio.google.com/apikey.
+
+## How it works
+
+`src/main.py` `build_agent()` puts the harness in `agent/` together:
+
+1. **Prompt.** `prompts/character_graph.md` tells the model to call
+   `find_plot`, pick the main characters, call `find_character_photos` once,
+   and answer in a fixed Markdown shape.
+2. **Tools.** The two tools in `docs/movie_tools.md`.
+3. **Models.** `LLMService` tries `LLM_CHAIN` in order. A model that is rate
+   limited rests for `llm_unavailable_rest_seconds`, and the next one answers.
+4. **Middleware**, cheapest first:
+   - `StepBudget` caps the steps of a run.
+   - `TieredApproval` blocks or pauses tool calls that match
+     `tool_blocked_rules` or `tool_approval_rules`. On a pause, the CLI
+     asks `y/N`.
+   - `ToolResultSanitizer` caps tool output at `tool_output_max_chars`. It
+     also marks the output as data with an evidence id, such as `E1`.
+   - `ContextBudget` summarizes older runs when a call's input passes
+     `llm_token_budget × context_compress_threshold`.
+   - `InputGuard` refuses off-topic or injected messages. It joins only when
+     `DECIDER_URL` is set, because it needs a decider service.
+
+## Models
+
+`gemini-3.5-flash-lite` is first and `gemini-3.1-flash-lite` is second. Both
+are free on the Standard tier, and each model has its own daily quota, so
+the second takes over when the first is used up. In Oct 2026 readings, each
+allowed about 15 requests a minute and 500 a day. 2.5 Flash-Lite and the
+Flash models allowed only 20 a day. Google does not publish these numbers;
+check the project's limits at aistudio.google.com/rate-limit.
+
+One question takes about three model calls.
+
+## Not used by this agent
+
+These parts load and type-check, but `build_agent()` does not add them:
+
+- **OpenAI provider.** Add an `openai` entry to `LLM_CHAIN` and set
+  `OPENAI_MODEL`.
+- **Skills, skill scripts and the Docker sandbox.** No skills exist in
+  `skills_dir`, and there is no sandbox image.
+- **Sub-agents and `ReviewGate`.** These need a reviewer agent.
+- **`GroundingGate`.** It needs `answer_as_claims=True` and the
+  `grounding_*` prompts.
+
+## Traces
+
+Tracing is on when Phoenix answers at `PHOENIX_COLLECTOR_ENDPOINT`:
+
+```sh
+uvx arize-phoenix serve
+```
+
+Each run shows `run_loop`, its `llm.chat` calls and the tool spans.
