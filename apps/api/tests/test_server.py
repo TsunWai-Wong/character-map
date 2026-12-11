@@ -1,6 +1,7 @@
 """Tests that the server streams runs and keeps each chat's session."""
 
 import json
+from collections.abc import Callable
 from typing import Any
 
 import pytest
@@ -9,8 +10,13 @@ from fastapi.testclient import TestClient
 from agent.agent import Agent, Emit
 from agent.event_store import EventStore, RunState
 from agent.models import Usage
-from agent.providers import AllModelsFailed, ChatResponse, GeminiProvider, ToolCall
-from agent.tool_registry import ToolSchema
+from agent.providers import (
+    AllModelsFailed,
+    ChatResponse,
+    GeminiProvider,
+    Message,
+    ToolCall,
+)
 from src.config import Settings
 from src.main import build_agent
 from src.server import create_app
@@ -20,6 +26,38 @@ from tests.fakes import make_settings
 def _make_client(settings: Settings) -> TestClient:
     """Serve the agent built from the settings."""
     return TestClient(create_app(build_agent(settings), settings.cors_origins))
+
+
+def _serve_scripted_agent(
+    monkeypatch: pytest.MonkeyPatch,
+    reply: Callable[[list[Message]], ChatResponse],
+    **overrides: Any,
+) -> TestClient:
+    """Serve an agent whose model answers with reply, and a stand-in find_plot."""
+
+    def send_chat(
+        self: GeminiProvider, messages: list[Message], *args: object, **kwargs: object
+    ) -> ChatResponse:
+        return reply(messages)
+
+    def find_plot(title: str, kind: str) -> str:
+        """Stand in for the real tool.
+
+        Args:
+            title: The title.
+            kind: movie or series.
+        """
+        return f"plot of {title}"
+
+    monkeypatch.setattr(GeminiProvider, "send_chat", send_chat)
+    settings = make_settings(
+        gemini_api_key="test-key",
+        llm_chain=[{"provider": "gemini", "model": "gemini-test"}],
+        **overrides,
+    )
+    agent = build_agent(settings)
+    agent.tools.register_tool("find_plot", find_plot)
+    return TestClient(create_app(agent, settings.cors_origins))
 
 
 def _run_input() -> dict[str, Any]:
@@ -73,34 +111,9 @@ def test_agent_streams_run_in_order(monkeypatch: pytest.MonkeyPatch) -> None:
             usage=Usage(input_tokens=30, output_tokens=5, total_tokens=35),
         ),
     ]
-
-    def send_chat(
-        self: GeminiProvider,
-        messages: object,
-        system: str | None = None,
-        tools: list[ToolSchema] | None = None,
-        text_format: object = None,
-        model: str | None = None,
-    ) -> ChatResponse:
-        return replies.pop(0)
-
-    def find_plot(title: str, kind: str) -> str:
-        """Stand in for the real tool.
-
-        Args:
-            title: The title.
-            kind: movie or series.
-        """
-        return f"plot of {title}"
-
-    monkeypatch.setattr(GeminiProvider, "send_chat", send_chat)
-    settings = make_settings(
-        gemini_api_key="test-key",
-        llm_chain=[{"provider": "gemini", "model": "gemini-test"}],
+    client = _serve_scripted_agent(
+        monkeypatch, lambda messages: replies.pop(0), llm_token_budget=1000
     )
-    agent = build_agent(settings)
-    agent.tools.register_tool("find_plot", find_plot)
-    client = TestClient(create_app(agent, settings.cors_origins))
 
     events = _stream_run(client)
 
@@ -108,26 +121,66 @@ def test_agent_streams_run_in_order(monkeypatch: pytest.MonkeyPatch) -> None:
         "RUN_STARTED",
         "STEP_STARTED",
         "STEP_FINISHED",
+        "CUSTOM",
         "TOOL_CALL_START",
         "TOOL_CALL_ARGS",
         "TOOL_CALL_END",
         "TOOL_CALL_RESULT",
         "STEP_STARTED",
         "STEP_FINISHED",
+        "CUSTOM",
         "TEXT_MESSAGE_START",
         "TEXT_MESSAGE_CONTENT",
         "TEXT_MESSAGE_END",
         "RUN_FINISHED",
     ]
     assert events[0]["threadId"] == "chat-1"
-    assert events[3]["toolCallName"] == "find_plot"
-    assert json.loads(events[4]["delta"]) == arguments
-    assert events[6]["toolCallId"] == "call-1"
-    assert "plot of Dark" in events[6]["content"]
-    assert events[10]["delta"] == "Jonas and Martha."
+    assert events[4]["toolCallName"] == "find_plot"
+    assert json.loads(events[5]["delta"]) == arguments
+    assert events[7]["toolCallId"] == "call-1"
+    assert "plot of Dark" in events[7]["content"]
+    assert events[12]["delta"] == "Jonas and Martha."
+    # Each model call's own total, not the run's sum.
+    assert [events[3]["value"], events[10]["value"]] == [
+        {"used": 12, "window": 1000},
+        {"used": 35, "window": 1000},
+    ]
     assert events[-1]["usage"] == [
         {"inputTokens": 40, "outputTokens": 7, "totalTokens": 47}
     ]
+
+
+def test_context_usage_drops_on_the_call_after_compaction(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The first model call after a summary reports the smaller context."""
+    replies = [
+        ChatResponse(text="Jonas, Martha " + "and many others, " * 30),
+        ChatResponse(
+            tool_calls=[
+                ToolCall(id="call-1", name="find_plot", arguments={"title": "Dark"})
+            ]
+        ),
+        ChatResponse(text="They talked about Dark."),
+        ChatResponse(text="Jonas and Martha."),
+    ]
+
+    def reply(messages: list[Message]) -> ChatResponse:
+        # One token per character the model was sent.
+        size = sum(len(message.text) for message in messages)
+        usage = Usage(input_tokens=size, output_tokens=0, total_tokens=size)
+        return replies.pop(0).model_copy(update={"usage": usage})
+
+    client = _serve_scripted_agent(
+        monkeypatch, reply, llm_token_budget=200, context_keep_last_runs=1
+    )
+
+    _stream_run(client)
+    events = _stream_run(client)
+
+    used = [event["value"]["used"] for event in events if event["type"] == "CUSTOM"]
+    assert replies == []
+    assert used[1] < used[0]
 
 
 def test_agent_ends_with_run_error_when_no_model_answers(

@@ -2,7 +2,6 @@ import { ReactFlowProvider } from "@xyflow/react"
 
 import {
   CHAT_TITLE,
-  CONTEXT_WINDOW_TOKENS,
   GRAPH,
   SUGGESTED_QUERIES,
 } from "@workspace/shared/mock-data"
@@ -20,7 +19,6 @@ export default function Page() {
       <GraphTitle initialTitle={GRAPH.title} />
       <AgentPanel
         chatTitle={CHAT_TITLE}
-        contextWindow={CONTEXT_WINDOW_TOKENS}
         suggestedQueries={SUGGESTED_QUERIES}
       />
     </main>

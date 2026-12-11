@@ -32,6 +32,9 @@ curl -N localhost:8000/agent -H 'Content-Type: application/json' \
 - Only the last user message is read, because the session keeps the history.
 - The run streams `RUN_STARTED`, then `STEP_STARTED` and `STEP_FINISHED`
   around each model call.
+- After each model call, `CUSTOM` `context_usage` carries `{ used, window }`:
+  that call's total tokens and the model's token budget. It drops on the
+  first call after `ContextBudget` summarizes older runs.
 - Each tool call is `TOOL_CALL_START`, `TOOL_CALL_ARGS` and `TOOL_CALL_END`,
   then `TOOL_CALL_RESULT` once the tool has run.
 - The answer comes as one `TEXT_MESSAGE_*` message.

@@ -20,5 +20,9 @@ export type ChatMessage = {
   text: string
 }
 
+// The `context_usage` event after each model call: that call's total tokens
+// and the model's token budget.
+export type ContextUsage = { used: number; window: number }
+
 // A direction or an offset on the board, in flow units.
 export type Vector = { x: number; y: number }

@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 
 from ag_ui.core import (
     BaseEvent,
+    CustomEvent,
     StepFinishedEvent,
     StepStartedEvent,
     ToolCallArgsEvent,
@@ -300,7 +301,7 @@ class Agent:
             state: The current run.
             tool_schemas: Tools the model may call. None offers no tools.
             span: The run's span.
-            emit: Receives the step's start and end.
+            emit: Receives the step's start and end, then its context use.
 
         Returns:
             The model's reply.
@@ -326,6 +327,13 @@ class Agent:
             input_tokens=usage.input_tokens if usage else 0,
             output_tokens=usage.output_tokens if usage else 0,
         )
+        if usage:
+            emit(
+                CustomEvent(
+                    name="context_usage",
+                    value={"used": usage.total_tokens, "window": self.llm.token_budget},
+                )
+            )
 
         store, run = state.event_store, state.run_id
         prompt = store.sum_field("model_call", "input_tokens", run)

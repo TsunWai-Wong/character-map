@@ -72,9 +72,6 @@ export const GRAPH: Graph = {
 
 export const CHAT_TITLE = "New chat"
 
-// Tokens the agent's model can hold in one conversation.
-export const CONTEXT_WINDOW_TOKENS = 200_000
-
 export const SUGGESTED_QUERIES: string[] = [
   "Add each character's family",
   "Group the characters by allegiance",

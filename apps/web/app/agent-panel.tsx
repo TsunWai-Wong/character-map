@@ -9,7 +9,7 @@ import { cn } from "@workspace/ui/lib/utils"
 
 import { AgentComposer, FADE_IN, FADE_OUT } from "./agent-composer"
 import { ChatMessages } from "./chat-messages"
-import type { ChatMessage } from "./types"
+import type { ChatMessage, ContextUsage } from "./types"
 
 // POST /agent in apps/api/src/server.py.
 const AGENT_URL = `${process.env.NEXT_PUBLIC_AGENT_API_URL}/agent`
@@ -20,11 +20,9 @@ const FAILED = "The agent couldn't answer. Try again."
 // bottom centre (see agent-composer.tsx). Sending a message opens it again.
 function AgentPanel({
   chatTitle,
-  contextWindow,
   suggestedQueries,
 }: {
   chatTitle: string
-  contextWindow: number
   suggestedQueries: string[]
 }) {
   // One agent per chat. Its thread id is the chat's session on the server.
@@ -34,13 +32,9 @@ function AgentPanel({
   const [status, setStatus] = useState<string | null>(null)
   const [draft, setDraft] = useState("")
   const [minimized, setMinimized] = useState(false)
+  // How full the model's context was at its latest call, from 0 to 1.
+  const [contextUsed, setContextUsed] = useState(0)
   const [isPending, startTransition] = useTransition()
-  // A rough estimate of the conversation so far, at about four characters a
-  // token, as a share of the model's context window.
-  const contextUsed =
-    messages.reduce((sum, message) => sum + message.text.length, 0) /
-    4 /
-    contextWindow
 
   function add(role: ChatMessage["role"], text: string) {
     setMessages((current) => [
@@ -73,6 +67,11 @@ function AgentPanel({
             },
             onToolCallResultEvent: ({ event }) =>
               add("step", steps.get(event.toolCallId) ?? ""),
+            onCustomEvent: ({ event }) => {
+              if (event.name !== "context_usage") return
+              const usage = event.value as ContextUsage
+              setContextUsed(usage.used / usage.window)
+            },
             onTextMessageStartEvent: () => setStatus(null),
             onTextMessageEndEvent: ({ textMessageBuffer }) =>
               add("agent", textMessageBuffer),
