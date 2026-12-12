@@ -6,6 +6,7 @@ from typing import Any
 
 import pytest
 
+from agent.models import JsonObject
 from agent.providers import ChatChunk, ChatResponse, GeminiProvider, Message
 from src.config import Settings
 
@@ -39,10 +40,16 @@ def script_model(
     monkeypatch.setattr(GeminiProvider, "stream_chat", stream_chat)
 
 
-def write_answer(*texts: str) -> str:
-    """Return the JSON of an answer with one message block for each text."""
-    blocks = [{"type": "message", "text": text} for text in texts]
-    return json.dumps({"blocks": blocks})
+def write_answer(*blocks: str | JsonObject) -> str:
+    """Return the JSON of an answer. A text becomes a message block."""
+    return json.dumps(
+        {
+            "blocks": [
+                {"type": "message", "text": block} if isinstance(block, str) else block
+                for block in blocks
+            ]
+        }
+    )
 
 
 def make_settings(**overrides: Any) -> Settings:

@@ -12,6 +12,7 @@ from ag_ui.core import (
     ReasoningMessageEndEvent,
     ReasoningMessageStartEvent,
     ReasoningStartEvent,
+    StateDeltaEvent,
     StepFinishedEvent,
     StepStartedEvent,
     TextMessageContentEvent,
@@ -22,37 +23,56 @@ from ag_ui.core import (
     ToolCallResultEvent,
     ToolCallStartEvent,
 )
+from pydantic import ValidationError
+from pydantic_core import from_json
 
 from agent.agent import ModelCallStarted, RunEvent
+from agent.event_store import RunState
 from agent.llm_service import LLMService
+from agent.models import JsonObject
 from agent.providers import ChatChunk, ChatResponse, ToolCall, ToolResult, Usage
-from gen_ui.blocks import read_text
+
+from .blocks import BlockAnswer, MessageBlock, read_blocks, read_text
+from .graph import BlockSkipped, GraphState, apply_block
 
 
 class UiStream:
     """Sends one run to the panel. Only one message is open at a time."""
 
-    def __init__(self, send: Callable[[BaseEvent], None], llm: LLMService) -> None:
+    def __init__(
+        self,
+        send: Callable[[BaseEvent], None],
+        llm: LLMService,
+        run: RunState,
+        graph: GraphState,
+    ) -> None:
         """Start with no open message.
 
         Args:
             send: Receives the AG-UI events.
             llm: The model service, for the size of the context window.
+            run: The run, which records the blocks that were skipped.
+            graph: The graph on the board. The model's blocks change it.
         """
         self._send = send
         self._llm = llm
+        self._run = run
+        self._graph = graph
         self._message_id = ""
         # What the open message holds. None means no message is open.
         self._is_thought: bool | None = None
-        # The latest model call's JSON so far, and the text sent from it.
+        # The latest model call's JSON so far, the text sent from it, and how
+        # many of its blocks are done.
         self._answer_json = ""
         self._sent = ""
+        self._blocks_done = 0
 
     def send_event(self, event: RunEvent) -> None:
         """Send one event of the run."""
         match event:
             case ModelCallStarted():
                 self._answer_json = self._sent = ""
+                self._blocks_done = 0
                 self._send(StepStartedEvent(step_name="model_call"))
             case ChatChunk(is_thought=True):
                 self._send_chunk(event.text, is_thought=True)
@@ -61,7 +81,10 @@ class UiStream:
                 new_text = read_text(self._answer_json)[len(self._sent) :]
                 if new_text:
                     self._send_chunk(new_text, is_thought=False)
+                # A block is complete once the next one starts.
+                self._apply_blocks(read_blocks(self._answer_json)[:-1])
             case ChatResponse():
+                self._apply_last_block()
                 self._close_message()
                 self._send(StepFinishedEvent(step_name="model_call"))
                 if event.usage:
@@ -82,6 +105,41 @@ class UiStream:
         if answer and answer != self._sent:
             self._send_chunk(answer, is_thought=False)
             self._close_message()
+
+    def _apply_blocks(self, blocks: list[JsonObject]) -> None:
+        """Apply the complete blocks that are not done yet, one event each.
+
+        Args:
+            blocks: Every complete block so far.
+        """
+        for raw in blocks[self._blocks_done :]:
+            self._blocks_done += 1
+            try:
+                [block] = BlockAnswer.model_validate({"blocks": [raw]}).blocks
+                if isinstance(block, MessageBlock):
+                    continue
+                changes = apply_block(self._graph, block)
+            except ValidationError:
+                self._record_skip(raw, "It does not match the schema.")
+            except BlockSkipped as skipped:
+                self._record_skip(raw, str(skipped))
+            else:
+                if changes:
+                    self._send(StateDeltaEvent.model_validate({"delta": changes}))
+
+    def _apply_last_block(self) -> None:
+        """Apply the block the stream ended on, unless it was cut off."""
+        blocks = read_blocks(self._answer_json)
+        try:
+            from_json(self._answer_json)
+        except ValueError:
+            if blocks and blocks[-1].get("type") != "message":
+                self._record_skip(blocks.pop(), "The answer was cut off.")
+        self._apply_blocks(blocks)
+
+    def _record_skip(self, block: JsonObject, reason: str) -> None:
+        """Note on the run that a block was skipped, and why."""
+        self._run.append_event("answer", "block_skipped", block=block, reason=reason)
 
     def _send_chunk(self, text: str, is_thought: bool) -> None:
         """Send text, in a new message if it switches to or from thoughts."""

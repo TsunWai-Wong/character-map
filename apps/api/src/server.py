@@ -30,6 +30,7 @@ from agent.monitoring import setup_tracing
 from agent.prompts import PromptRegistry
 from agent.providers import AllModelsFailed
 from agent.session import Session
+from gen_ui.graph import GraphState
 from gen_ui.stream import UiStream
 from src.config import NonBlankStr, Settings
 from src.main import build_agent
@@ -198,7 +199,8 @@ def _stream_run(
     end: BaseEvent
     try:
         state = session.begin_run(question)
-        stream = UiStream(emit, agent.llm)
+        graph = GraphState.model_validate(run.state or {})
+        stream = UiStream(emit, agent.llm, state, graph)
         answer = agent.run_loop(question, state=state, emit=stream.send_event)
         stream.send_answer(answer)
     except AllModelsFailed as error:

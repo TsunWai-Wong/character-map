@@ -9,9 +9,18 @@ from tests.fakes import write_answer
 
 
 def test_schema_has_no_const() -> None:
-    """Block types are an enum, because Gemini ignores const."""
+    """Each block's type is an enum, because Gemini ignores const."""
     schema = BlockAnswer.model_json_schema()
-    assert schema["$defs"]["BlockType"]["enum"] == ["message"]
+    types = [block["properties"]["type"]["enum"] for block in schema["$defs"].values()]
+    assert sorted(types) == [
+        ["add_character"],
+        ["add_relation"],
+        ["message"],
+        ["remove_character"],
+        ["remove_relation"],
+        ["update_character"],
+        ["update_relation"],
+    ]
     assert '"const"' not in json.dumps(schema)
 
 
@@ -35,6 +44,7 @@ def test_text_only_grows() -> None:
         '{"blocks": [{"type": "mess',
         '{"blocks": [{"type": "add_character", "text": "Jonas"}]}',
         '{"blocks": [{"type": "message"}]}',
+        '{"blocks": [{"type": "message", "text": 5}]}',
     ],
 )
 def test_no_text_without_a_message(answer: str) -> None:
