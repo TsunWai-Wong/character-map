@@ -2,7 +2,7 @@
 
 import { useState, useTransition } from "react"
 import { flushSync } from "react-dom"
-import { HttpAgent } from "@ag-ui/client"
+import { HttpAgent, type ResumeEntry } from "@ag-ui/client"
 import { useReactFlow } from "@xyflow/react"
 import { ChevronLeft, ChevronRight, Sparkles } from "lucide-react"
 
@@ -39,6 +39,8 @@ function AgentPanel({ suggestedQueries }: { suggestedQueries: string[] }) {
   const [minimized, setMinimized] = useState(false)
   // How full the model's context was at its latest call, from 0 to 1.
   const [contextUsed, setContextUsed] = useState(0)
+  // The characters the agent wants to remove, while it waits for a yes or no.
+  const [toRemove, setToRemove] = useState<string[]>([])
   const [isPending, startTransition] = useTransition()
 
   function add(
@@ -57,6 +59,24 @@ function AgentPanel({ suggestedQueries }: { suggestedQueries: string[] }) {
     setMinimized(false)
     add("user", prompt)
     agent.addMessage({ id: crypto.randomUUID(), role: "user", content: prompt })
+    run({ status: "cancelled" })
+  }
+
+  function answerRemoval(approved: boolean) {
+    run(
+      { status: "resolved", payload: approved },
+      `${approved ? "Removed" : "Kept"} ${toRemove.join(", ")}`
+    )
+  }
+
+  // Runs the agent. The client refuses to while a question about removals is
+  // open, so every run answers it. `step` goes in the chat once that worked.
+  function run(answer: Omit<ResumeEntry, "interruptId">, step?: string) {
+    const resume = agent.pendingInterrupts.map(({ id }) => ({
+      interruptId: id,
+      ...answer,
+    }))
+    setToRemove([])
     agent.setState(readGraph(flow))
     const nextPosition = placeBelow(flow.getNodes())
     setStatus("Thinking…")
@@ -65,7 +85,7 @@ function AgentPanel({ suggestedQueries }: { suggestedQueries: string[] }) {
     startTransition(async () => {
       try {
         await agent.runAgent(
-          { context: readSelection(flow) },
+          { context: readSelection(flow), resume },
           {
             onStepStartedEvent: () => setStatus("Thinking…"),
             // The buffer holds the thoughts before this event.
@@ -104,6 +124,9 @@ function AgentPanel({ suggestedQueries }: { suggestedQueries: string[] }) {
               setMessages((current) =>
                 appendText(current, event.messageId, event.delta)
               ),
+            onRunFinishedEvent: () => {
+              if (step) add("step", step)
+            },
             onRunErrorEvent: () => add("agent", FAILED),
           }
         )
@@ -112,6 +135,10 @@ function AgentPanel({ suggestedQueries }: { suggestedQueries: string[] }) {
         add("agent", FAILED)
       }
       setStatus(null)
+      // After a failed run, the last question is still open.
+      const [question] = agent.pendingInterrupts
+      setToRemove(question?.metadata?.names ?? [])
+      if (question) setMinimized(false)
     })
   }
 
@@ -152,7 +179,12 @@ function AgentPanel({ suggestedQueries }: { suggestedQueries: string[] }) {
               minimized ? FADE_OUT : FADE_IN
             )}
           >
-            <ChatMessages messages={messages} status={status} />
+            <ChatMessages
+              messages={messages}
+              status={status}
+              toRemove={toRemove}
+              onAnswerRemoval={answerRemoval}
+            />
 
             {/* Suggestions only fill the empty state, leaving the chat more room. */}
             <div className="flex flex-col gap-0.5 px-4">
