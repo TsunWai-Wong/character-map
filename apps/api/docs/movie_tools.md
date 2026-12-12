@@ -1,6 +1,6 @@
-# Movie and series tools
+# Movie and series data
 
-Two read-only tools, built in `src/tools/`. Each returns `ToolResult` JSON:
+One read-only tool, built in `src/tools/`. It returns `ToolResult` JSON:
 `items`, `sources_used`, `warnings`, and `error` (set only when every
 source failed).
 
@@ -31,22 +31,32 @@ source failed).
 `plot_seasons_max` and `plot_episodes_max` bound the calls and the output.
 Asking for a season range avoids both limits.
 
-## `find_character_photos`
+## Character photos
 
-1. **Fandom, exact title.** Redirects are followed, so "Saul Goodman" finds
-   the "Jimmy McGill" page.
-2. **Fandom, search.** A search hit must be in a character category (see
-   `fandom_character_categories`) and match the asked name. Without these
-   checks, "Saul" returns a photo of "Saul's House".
-3. **TVmaze (series only).** The show's main cast, fetched once per call.
-   TVmaze has no movies.
+Not a tool: the model never asks for photos. After each reply, the server
+looks up the characters the agent added (`CharacterService.find_photos`) and
+sends their photos as one change. The title is the one in the chat's last
+`find_plot` call.
+
+1. **Fandom, exact titles.** One request covers the whole cast. Redirects are
+   followed, so "Saul Goodman" finds the "Jimmy McGill" page. A page that only
+   lists others, such as "Cobb (disambiguation)", is skipped (see
+   `fandom_skip_categories`).
+2. **Fandom, search.** Only for the names still missing, one request each. A
+   hit must be in a character category (see `fandom_character_categories`) and
+   match the asked name. Without these checks, "Saul" returns a photo of
+   "Saul's House".
+3. **TVmaze (series only).** The show's main cast, for the names still
+   missing. TVmaze has no movies.
 
 ## Fandom wiki names
 
 Fandom has no open cross-wiki search; it is behind a bot check. The wiki is
 guessed from the title ("Breaking Bad" → `breakingbad`). Fandom redirects
-moved wikis, such as `sherlock` to `bakerstreet`. When the guess is wrong,
-the tool's caller passes `fandom_wiki`.
+moved wikis, such as `sherlock` to `bakerstreet`. For photos, a title that
+starts with "The" is also tried without it, as "The Matrix" is on `matrix`.
+The model can pass `fandom_wiki` to `find_plot`, and photos then try that
+first.
 
 ## Rate limits
 

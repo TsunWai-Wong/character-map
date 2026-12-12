@@ -12,9 +12,9 @@ MIDDLEWARE = ("StepBudget", "TieredApproval", "ToolResultSanitizer", "ContextBud
 
 
 def test_build_agent_composes_tools_and_middleware() -> None:
-    """Both tools and the four guards register; the input guard needs a decider."""
+    """The tool and the four guards register; the input guard needs a decider."""
     agent = build_agent(make_settings())
-    assert set(agent.tools.tools) == {"find_plot", "find_character_photos"}
+    assert set(agent.tools.tools) == {"find_plot"}
     stack = agent.middleware.describe_stack()
     assert all(name in stack for name in MIDDLEWARE)
     assert "InputGuard" not in stack
@@ -25,14 +25,12 @@ def test_build_agent_composes_tools_and_middleware() -> None:
 
 def test_run_loop_sends_tool_result_back(monkeypatch: pytest.MonkeyPatch) -> None:
     """The model's tool call runs, and its wrapped output reaches the next call."""
-    arguments = {"title": "Dark", "kind": "series", "characters": ["Jonas"]}
+    arguments = {"title": "Dark", "kind": "series"}
     replies = [
         ChatResponse(
-            tool_calls=[
-                ToolCall(id="call-1", name="find_character_photos", arguments=arguments)
-            ]
+            tool_calls=[ToolCall(id="call-1", name="find_plot", arguments=arguments)]
         ),
-        ChatResponse(text="```mermaid\ngraph LR\n```"),
+        ChatResponse(text="Jonas and Martha."),
     ]
     sent: list[list[Message]] = []
 
@@ -40,15 +38,14 @@ def test_run_loop_sends_tool_result_back(monkeypatch: pytest.MonkeyPatch) -> Non
         sent.append(messages)
         return replies.pop(0)
 
-    def find_character_photos(title: str, kind: str, characters: list[str]) -> str:
+    def find_plot(title: str, kind: str) -> str:
         """Stand in for the real tool.
 
         Args:
             title: The title.
             kind: movie or series.
-            characters: The names.
         """
-        return f"photos of {characters} in {title}"
+        return f"plot of {title}"
 
     script_model(monkeypatch, reply)
     settings = make_settings(
@@ -56,17 +53,17 @@ def test_run_loop_sends_tool_result_back(monkeypatch: pytest.MonkeyPatch) -> Non
         llm_chain=[{"provider": "gemini", "model": "gemini-test"}],
     )
     agent = build_agent(settings)
-    agent.tools.register_tool("find_character_photos", find_character_photos)
+    agent.tools.register_tool("find_plot", find_plot)
 
     answer = agent.run_loop("Who is in Dark?")
 
-    assert answer == "```mermaid\ngraph LR\n```"
+    assert answer == "Jonas and Martha."
     tool_message = sent[1][-1]
     assert tool_message.role == "tool"
     assert tool_message.tool_result is not None
     assert tool_message.tool_result.call_id == "call-1"
     assert tool_message.text.startswith('<tool_result id="E1">')
-    assert "photos of ['Jonas'] in Dark" in tool_message.text
+    assert "plot of Dark" in tool_message.text
 
 
 @pytest.mark.live

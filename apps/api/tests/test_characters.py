@@ -3,6 +3,8 @@
 import datetime as dt
 from typing import Any, cast
 
+import pytest
+
 from src.adapters.mediawiki import MediaWikiAdapter
 from src.adapters.tvmaze import TvmazeAdapter
 from src.core.errors import ProviderError
@@ -36,40 +38,42 @@ class _FakeFandom:
     """Stands in for MediaWikiAdapter. Serves set character photos."""
 
     def __init__(
-        self,
-        pages: dict[str, str],
-        searches: dict[str, list[str]],
-        error: ProviderError | None = None,
+        self, wiki: str, pages: dict[str, str], searches: dict[str, list[str]]
     ) -> None:
         """Set up the fake.
 
         Args:
+            wiki: The only wiki that exists.
             pages: The character page each exact title leads to.
             searches: The page names each search finds, best first.
-            error: Raised by every call, if given.
         """
         self.source = "fandom"
+        self.wiki = wiki
         self.pages = pages
         self.searches = searches
-        self.error = error
         self.calls: list[tuple[str, str]] = []
 
-    def fetch_photo(self, wiki: str, title: str, categories: list[str]) -> Photo | None:
-        """Record the lookup and return the page's photo.
+    def fetch_photos(
+        self, wiki: str, titles: list[str], skip_categories: list[str]
+    ) -> dict[str, Photo]:
+        """Record the lookup and return the pages' photos.
 
         Args:
             wiki: The wiki's name.
-            title: The title.
-            categories: The character category words.
+            titles: The titles.
+            skip_categories: The words for pages to skip.
 
         Returns:
-            The photo, or None.
+            The photos, by title.
         """
-        self.calls.append((wiki, title))
-        if self.error:
-            raise self.error
-        page = self.pages.get(title)
-        return _make_photo(self.source, page) if page else None
+        self.calls.append((wiki, "|".join(titles)))
+        if wiki != self.wiki:
+            raise ProviderError(self.source, "not found")
+        return {
+            title: _make_photo(self.source, self.pages[title])
+            for title in titles
+            if title in self.pages
+        }
 
     def search_photos(
         self, wiki: str, query: str, limit: int, categories: list[str]
@@ -140,103 +144,82 @@ def _make_service(
     )
 
 
-def test_fandom_exact_page_first() -> None:
-    """The exact page is trusted, even when it redirects to another name."""
-    fandom = _FakeFandom({"Saul Goodman": "Jimmy McGill"}, {})
-    tvmaze = _FakeTvmaze(["Saul Goodman"])
-    result = _make_service(fandom, tvmaze).find_photos(
-        "Breaking Bad", "series", ["Saul Goodman"]
+def test_one_request_covers_the_cast() -> None:
+    """Exact pages are trusted, even when they redirect to another name."""
+    pages = {"Saul Goodman": "Jimmy McGill", "Walter White": "Walter White"}
+    fandom = _FakeFandom("breakingbad", pages, {})
+    tvmaze = _FakeTvmaze([])
+    photos = _make_service(fandom, tvmaze).find_photos(
+        "Breaking Bad", "series", ["Saul Goodman", "Walter White"]
     )
-    [photo] = result.items
-    assert photo.character == "Saul Goodman"
-    assert photo.name == "Jimmy McGill"
-    assert photo.image_url == "https://img.test/Jimmy McGill.jpg"
-    assert photo.source == "fandom"
-    assert fandom.calls == [("breakingbad", "Saul Goodman")]
+    assert photos == {
+        "Saul Goodman": "https://img.test/Jimmy McGill.jpg",
+        "Walter White": "https://img.test/Walter White.jpg",
+    }
+    assert fandom.calls == [("breakingbad", "Saul Goodman|Walter White")]
     assert tvmaze.calls == []
 
 
-def test_search_hit_must_match_name() -> None:
+def test_only_missing_names_are_searched() -> None:
     """A search hit counts only if it matches the name. Exact names win."""
     searches = {
         "Walt": ["Walter White"],
-        "Walter White": ["Walter White Jr.", "Walter White"],
+        "Jesse": ["Jesse Pinkman", "Jesse"],
         "Nobody": ["Skyler White"],
     }
-    fandom = _FakeFandom({}, searches)
-    result = _make_service(fandom, _FakeTvmaze([])).find_photos(
-        "Breaking Bad", "movie", ["Walt", "Walter White", "Nobody"]
+    fandom = _FakeFandom("breakingbad", {"Hank": "Hank Schrader"}, searches)
+    photos = _make_service(fandom, _FakeTvmaze([])).find_photos(
+        "Breaking Bad", "movie", ["Hank", "Walt", "Jesse", "Nobody"]
     )
-    assert [(p.character, p.name) for p in result.items] == [
-        ("Walt", "Walter White"),
-        ("Walter White", "Walter White"),
+    assert photos == {
+        "Hank": "https://img.test/Hank Schrader.jpg",
+        "Walt": "https://img.test/Walter White.jpg",
+        "Jesse": "https://img.test/Jesse.jpg",
+    }
+    assert [call for _, call in fandom.calls[1:]] == [
+        "search:Walt",
+        "search:Jesse",
+        "search:Nobody",
     ]
-    assert result.warnings == ["No photo found for: Nobody."]
 
 
-def test_tvmaze_fallback_for_series() -> None:
-    """Names Fandom lacks come from the TVmaze cast, fetched once."""
-    fandom = _FakeFandom({"Walter White": "Walter White"}, {})
+@pytest.mark.parametrize(
+    ("title", "wiki", "known", "asked"),
+    [
+        ("The Office", "theoffice", None, ["theoffice"]),
+        ("The Matrix", "matrix", None, ["thematrix", "matrix"]),
+        ("The Matrix", "matrix", "matrix", ["matrix"]),
+        ("Dark", "dark", "nope", ["nope", "dark"]),
+        ("Dark", "other", None, ["dark"]),
+    ],
+)
+def test_wikis_are_tried_in_turn(
+    title: str, wiki: str, known: str | None, asked: list[str]
+) -> None:
+    """The known wiki goes first, then the title, then without its "The"."""
+    fandom = _FakeFandom(wiki, {"Neo": "Neo"}, {})
+    photos = _make_service(fandom, _FakeTvmaze([])).find_photos(
+        title, "movie", ["Neo"], known
+    )
+    assert [name for name, _ in fandom.calls] == asked
+    assert list(photos) == (["Neo"] if asked[-1] == wiki else [])
+
+
+def test_tvmaze_fills_gaps_for_series_only() -> None:
+    """Names Fandom lacks come from the TVmaze cast. It has no movies."""
+    fandom = _FakeFandom("show", {"Walter White": "Walter White"}, {})
     tvmaze = _FakeTvmaze(["Jesse Pinkman", "Saul Goodman"])
-    result = _make_service(fandom, tvmaze).find_photos(
-        "Breaking Bad", "series", ["Walter White", "Saul", "Jesse Pinkman"]
-    )
-    assert [(p.character, p.source) for p in result.items] == [
-        ("Walter White", "fandom"),
-        ("Saul", "tvmaze"),
-        ("Jesse Pinkman", "tvmaze"),
-    ]
-    assert tvmaze.calls == ["Breaking Bad"]
-    assert result.sources_used == ["fandom", "tvmaze"]
+    service = _make_service(fandom, tvmaze)
+    names = ["Walter White", "Saul", "Nobody"]
 
-
-def test_movie_skips_tvmaze() -> None:
-    """TVmaze only lists TV shows, so a movie never asks it."""
-    tvmaze = _FakeTvmaze(["Dom Cobb"])
-    result = _make_service(_FakeFandom({}, {}), tvmaze).find_photos(
-        "Inception", "movie", ["Dom Cobb"]
-    )
-    assert result.items == []
+    assert list(service.find_photos("Show", "movie", names)) == ["Walter White"]
     assert tvmaze.calls == []
+    assert list(service.find_photos("Show", "series", names)) == names[:2]
+    assert tvmaze.calls == ["Show"]
 
 
-def test_failed_wiki_is_asked_once() -> None:
-    """After Fandom fails, later names go straight to TVmaze."""
-    fandom = _FakeFandom({}, {}, ProviderError("fandom", "not found"))
-    tvmaze = _FakeTvmaze(["Walter White", "Jesse Pinkman"])
-    result = _make_service(fandom, tvmaze).find_photos(
-        "Breaking Bad", "series", ["Walter White", "Jesse Pinkman"], "bb"
-    )
-    assert len(result.items) == 2
-    assert fandom.calls == [("bb", "Walter White")]
-    assert result.warnings == ["fandom failed: not found"]
-
-
-def test_every_source_failed() -> None:
-    """When every call fails, the result is an error."""
-    fandom = _FakeFandom({}, {}, ProviderError("fandom", "not found"))
-    result = _make_service(fandom, _FakeTvmaze([])).find_photos(
-        "Inception", "movie", ["Dom Cobb"]
-    )
-    assert result.error == "fandom failed: not found"
-
-
-def test_names_are_cleaned_and_limited() -> None:
-    """Blank and repeated names go, and names past the limit are dropped."""
-    fandom = _FakeFandom({"A": "A", "B": "B"}, {})
-    result = _make_service(fandom, _FakeTvmaze([]), photo_characters_max=1).find_photos(
-        "Show", "series", [" A ", "", "A", "B"]
-    )
-    assert [p.character for p in result.items] == ["A"]
-    assert result.warnings == ["Only the first 1 characters were used."]
-
-
-def test_rejects_bad_input() -> None:
-    """An unknown kind or no names is an error, with no calls."""
-    fandom = _FakeFandom({}, {})
-    service = _make_service(fandom, _FakeTvmaze([]))
-    assert service.find_photos("Show", "book", ["A"]).error is not None
-    assert service.find_photos("Show", "series", [" "]).error == (
-        "Give at least one character name."
-    )
-    assert fandom.calls == []
+def test_names_past_the_limit_are_dropped() -> None:
+    """One request takes only so many names."""
+    fandom = _FakeFandom("show", {"A": "A", "B": "B"}, {})
+    service = _make_service(fandom, _FakeTvmaze([]), photo_characters_max=1)
+    assert list(service.find_photos("Show", "movie", ["A", "B"])) == ["A"]

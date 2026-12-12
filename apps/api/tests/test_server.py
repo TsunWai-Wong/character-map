@@ -23,7 +23,23 @@ from agent.providers import (
 from src.config import Settings
 from src.main import build_agent
 from src.server import ChatTitle, create_app
+from src.services.characters import CharacterService
 from tests.fakes import make_settings, script_model, write_answer
+
+
+@pytest.fixture(autouse=True)
+def photo_calls(monkeypatch: pytest.MonkeyPatch) -> list[tuple[object, ...]]:
+    """Find a photo of everyone but Hank, and return what was asked for."""
+    calls: list[tuple[object, ...]] = []
+
+    def find_photos(
+        self: CharacterService, title: str, kind: str, names: list[str], wiki: str
+    ) -> dict[str, str]:
+        calls.append((title, kind, names, wiki))
+        return {name: f"{name}.png" for name in names if name != "Hank"}
+
+    monkeypatch.setattr(CharacterService, "find_photos", find_photos)
+    return calls
 
 
 @pytest.fixture(autouse=True)
@@ -257,7 +273,8 @@ def test_agent_streams_blocks_as_one_message(monkeypatch: pytest.MonkeyPatch) ->
 def test_model_sees_graph_on_every_call(monkeypatch: pytest.MonkeyPatch) -> None:
     """The prompt ends with the panel's graph, then with what the run added."""
     jesse = write_answer({"type": "add_character", "name": "Jesse"})
-    find_plot = ToolCall(id="call-1", name="find_plot", arguments={"title": "Dark"})
+    arguments = {"title": "Dark", "kind": "series"}
+    find_plot = ToolCall(id="call-1", name="find_plot", arguments=arguments)
     replies = [ChatResponse(text=jesse, tool_calls=[find_plot]), ChatResponse()]
     prompts: list[str] = []
 
@@ -279,6 +296,72 @@ def test_model_sees_graph_on_every_call(monkeypatch: pytest.MonkeyPatch) -> None
     assert "- w1: Walter (cook)" in prompts[0]
     assert "Jesse" not in prompts[0]
     assert "Jesse (no role)" in prompts[1]
+
+
+def _serve_answers(
+    monkeypatch: pytest.MonkeyPatch, replies: list[ChatResponse]
+) -> TestClient:
+    """Serve an agent whose model gives these replies, with their JSON as it is."""
+
+    def stream_chat(
+        self: GeminiProvider, *args: object, **kwargs: object
+    ) -> Iterator[ChatChunk | ChatResponse]:
+        reply = replies.pop(0)
+        if reply.text:
+            yield ChatChunk(text=reply.text)
+        yield reply
+
+    client = _serve_scripted_agent(monkeypatch, lambda messages: ChatResponse())
+    monkeypatch.setattr(GeminiProvider, "stream_chat", stream_chat)
+    return client
+
+
+def _add(*names: str) -> ChatResponse:
+    """Return a reply that adds characters."""
+    blocks = [{"type": "add_character", "name": name} for name in names]
+    return ChatResponse(text=write_answer("Done.", *blocks))
+
+
+def test_added_characters_get_photos(
+    monkeypatch: pytest.MonkeyPatch, photo_calls: list[tuple[object, ...]]
+) -> None:
+    """Photos of the new characters follow the reply, as one change."""
+    arguments = {"title": "Dark", "kind": "series", "fandom_wiki": "dark"}
+    find_plot = ToolCall(id="call-1", name="find_plot", arguments=arguments)
+    replies = [
+        ChatResponse(tool_calls=[find_plot]),
+        _add("Jonas", "Hank"),
+        _add("Martha"),
+    ]
+    client = _serve_answers(monkeypatch, replies)
+
+    events = _stream_run(client)
+    _stream_run(client)
+
+    assert [event["type"] for event in events[-3:]] == [
+        "STEP_FINISHED",
+        "STATE_DELTA",
+        "RUN_FINISHED",
+    ]
+    [change] = events[-2]["delta"]
+    assert change["path"].startswith("/characters/jonas-")
+    assert change["path"].endswith("/image")
+    assert change["value"] == "Jonas.png"
+    # The second run reads no plot, so it uses the title from the first.
+    assert photo_calls == [
+        ("Dark", "series", ["Jonas", "Hank"], "dark"),
+        ("Dark", "series", ["Martha"], "dark"),
+    ]
+
+
+def test_no_photos_before_a_title_is_known(
+    monkeypatch: pytest.MonkeyPatch, photo_calls: list[tuple[object, ...]]
+) -> None:
+    """Without a plot to take the title from, the run just ends."""
+    client = _serve_answers(monkeypatch, [_add("Martha")])
+
+    assert _stream_run(client)[-1]["type"] == "RUN_FINISHED"
+    assert photo_calls == []
 
 
 def test_stopped_run_sends_its_reason(monkeypatch: pytest.MonkeyPatch) -> None:

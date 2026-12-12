@@ -106,6 +106,20 @@ class UiStream:
             self._send_chunk(answer, is_thought=False)
             self._close_message()
 
+    def send_images(self, images: dict[str, str]) -> None:
+        """Set characters' photos, all in one change.
+
+        Args:
+            images: The image URLs, by character id.
+        """
+        changes = []
+        for character_id, url in images.items():
+            self._graph.characters[character_id].image = url
+            path = f"/characters/{character_id}/image"
+            changes.append({"op": "add", "path": path, "value": url})
+        if changes:
+            self._send(StateDeltaEvent.model_validate({"delta": changes}))
+
     def _apply_blocks(self, blocks: list[JsonObject]) -> None:
         """Apply the complete blocks that are not done yet, one event each.
 

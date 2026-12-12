@@ -24,7 +24,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from agent.agent import Agent
-from agent.event_store import RunState
+from agent.event_store import AGENT_MESSAGE, RunState
 from agent.llm_service import LLMService
 from agent.monitoring import setup_tracing
 from agent.prompts import PromptRegistry
@@ -34,6 +34,8 @@ from gen_ui.graph import GraphState
 from gen_ui.stream import UiStream
 from src.config import NonBlankStr, Settings
 from src.main import build_agent
+from src.services import build_services
+from src.services.characters import CharacterService
 
 logger = logging.getLogger(__name__)
 
@@ -63,6 +65,7 @@ def create_app(agent: Agent, settings: Settings) -> FastAPI:
         allow_methods=["POST"],
         allow_headers=["*"],
     )
+    photos = build_services(settings).characters
     sessions: dict[str, Session] = {}
     running_chats: set[str] = set()
     lock = threading.Lock()
@@ -99,7 +102,7 @@ def create_app(agent: Agent, settings: Settings) -> FastAPI:
         def drive_run() -> None:
             """Run to the end, even if the client stops listening."""
             try:
-                _stream_run(agent, session, run, question, events.put, naming)
+                _stream_run(agent, photos, session, run, question, events.put, naming)
             finally:
                 with lock:
                     running_chats.discard(run.thread_id)
@@ -170,6 +173,7 @@ def _name_chat(
 
 def _stream_run(
     agent: Agent,
+    photos: CharacterService,
     session: Session,
     run: RunAgentInput,
     question: str,
@@ -180,6 +184,7 @@ def _stream_run(
 
     Args:
         agent: The agent.
+        photos: Finds the photos of the characters the agent adds.
         session: The chat's session.
         run: The run's input.
         question: The user's message.
@@ -200,9 +205,11 @@ def _stream_run(
     try:
         state = session.begin_run(question)
         state.shared_state = graph = GraphState.model_validate(run.state or {})
+        known = set(graph.characters)
         stream = UiStream(emit, agent.llm, state, graph)
         answer = agent.run_loop(question, state=state, emit=stream.send_event)
         stream.send_answer(answer)
+        _add_photos(photos, state, graph, known, stream)
     except AllModelsFailed as error:
         end = RunErrorEvent(message=str(error), code="all_models_failed")
     except Exception:
@@ -217,6 +224,40 @@ def _stream_run(
     if naming:
         naming.join()
     emit(end)
+
+
+def _add_photos(
+    photos: CharacterService,
+    state: RunState,
+    graph: GraphState,
+    known: set[str],
+    stream: UiStream,
+) -> None:
+    """Give the characters a run added their photos.
+
+    The title is the one whose plot the chat read last. Without one, there is
+    nowhere to look.
+
+    Args:
+        photos: The photo lookup.
+        state: The run. Its log has every tool call of the chat.
+        graph: The graph after the run.
+        known: The ids of the characters that were there before.
+        stream: Sends the photos.
+    """
+    added = {c.name: id_ for id_, c in graph.characters.items() if id_ not in known}
+    plots = [
+        call["arguments"]
+        for event in state.event_store.list_events(AGENT_MESSAGE)
+        for call in (event.payload or {})["tool_calls"]
+        if call["name"] == "find_plot"
+    ]
+    if added and plots:
+        plot = plots[-1]
+        found = photos.find_photos(
+            plot["title"], plot["kind"], list(added), plot.get("fandom_wiki")
+        )
+        stream.send_images({added[name]: url for name, url in found.items()})
 
 
 def _count_tokens(state: RunState) -> TokenUsage:

@@ -42,6 +42,8 @@ curl -N localhost:8000/agent -H 'Content-Type: application/json' \
   out as a `STATE_DELTA` as soon as it is complete. The run starts from the
   graph in `state`, `{ characters, relations }`, both keyed by id. A block that
   can't be applied is skipped, and the run records why.
+- After the reply, one more `STATE_DELTA` sets the photos of the characters the
+  agent added. A chat that has read no plot gets none.
 - After each model call, `CUSTOM` `context_usage` carries `{ used, window }`:
   that call's input and output tokens, without thinking, and the model's token
   budget. It drops on the first call after `ContextBudget` summarizes older
@@ -76,7 +78,7 @@ The code is in three folders:
    the graph in blocks. Each relation must read as a sentence the tool
    text states, such as "Saito hires Cobb". The prompt ends with the graph as
    it is now, rebuilt before each model call.
-2. **Tools.** The two tools in `docs/movie_tools.md`.
+2. **Tools.** `find_plot`, in `docs/movie_tools.md`.
 3. **Models.** `LLMService` tries `LLM_CHAIN` in order. A model that is rate
    limited rests for `llm_unavailable_rest_seconds`, and the next one answers.
    Once a reply has started to stream, a failure ends the run instead.

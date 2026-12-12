@@ -40,12 +40,6 @@ class Photo(Item):
     image_url: str
 
 
-class CharacterPhoto(Photo):
-    """A character's photo. `character` is the name that was asked for."""
-
-    character: str
-
-
 class Plot(Item):
     """A plot or cast section from one article. `url` is the article."""
 

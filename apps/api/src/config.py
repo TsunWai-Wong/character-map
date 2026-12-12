@@ -112,6 +112,7 @@ class Settings(BaseSettings):
     plot_episodes_max: PositiveInt
     fandom_search_limit: PositiveInt
     fandom_character_categories: list[NonBlankStr]
+    fandom_skip_categories: list[NonBlankStr]
     photo_characters_max: PositiveInt
 
     # From config.toml: agent and models

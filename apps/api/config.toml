@@ -47,11 +47,15 @@ plot_episodes_max = 60
 
 # Character photos
 fandom_search_limit = 3
-# A Fandom page counts as a character's if one of its categories contains
-# one of these words, without case. Most wikis say "Characters"; Game of
+# A Fandom search hit counts as a character's page if one of its categories
+# contains one of these words, without case. Most wikis say "Characters"; Game of
 # Thrones and Harry Potter say "Individuals".
 fandom_character_categories = ["character", "individual"]
-photo_characters_max = 20
+# A page with a character's exact name counts unless one of its categories
+# contains one of these words. Such a page only lists others.
+fandom_skip_categories = ["disambig"]
+# Fandom takes at most 50 names in one request.
+photo_characters_max = 50
 
 # Agent
 agent_max_steps = 8
