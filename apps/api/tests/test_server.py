@@ -98,9 +98,9 @@ def _run_input() -> dict[str, Any]:
     }
 
 
-def _stream_run(client: TestClient) -> list[dict[str, Any]]:
-    """Run the agent once and return the streamed events."""
-    body = client.post("/agent", json=_run_input()).text
+def _stream_run(client: TestClient, **extra: Any) -> list[dict[str, Any]]:
+    """Run the agent once, with any extra input, and return the streamed events."""
+    body = client.post("/agent", json={**_run_input(), **extra}).text
     return [
         json.loads(line.removeprefix("data: "))
         for line in body.splitlines()
@@ -399,6 +399,86 @@ def test_note_covers_a_failed_run(monkeypatch: pytest.MonkeyPatch) -> None:
     _stream_run(client)
 
     assert "Your last answer:\n- added Hank (no role)" in prompts[1][-2]
+
+
+HANK_AND_WALTER = {
+    "characters": {"w1": {"name": "Walter"}, "h1": {"name": "Hank"}},
+    "relations": {"r1": {"source": "h1", "target": "w1", "label": "chases"}},
+}
+
+
+def _ask_to_remove_hank(
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[TestClient, list[list[str]], dict[str, Any]]:
+    """Run until the app asks about Hank.
+
+    Returns:
+        The client, the messages of each model call, and the interrupt.
+    """
+    client = _serve_scripted_agent(monkeypatch, lambda messages: ChatResponse())
+    remove_hank = {"type": "remove_character", "id": "h1"}
+    prompts = _record_prompts(
+        monkeypatch, write_answer("Remove Hank?", remove_hank), write_answer("Ok.")
+    )
+    events = _stream_run(client, state=HANK_AND_WALTER)
+    assert "STATE_DELTA" not in [event["type"] for event in events]
+    assert events[-1]["outcome"]["type"] == "interrupt"
+    [interrupt] = events[-1]["outcome"]["interrupts"]
+    return client, prompts, interrupt
+
+
+def test_approved_removal_needs_no_model_call(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A yes removes the character, and the next note says it is gone."""
+    client, prompts, interrupt = _ask_to_remove_hank(monkeypatch)
+    assert interrupt["metadata"] == {"names": ["Hank"]}
+    answer = {"interruptId": interrupt["id"], "status": "resolved", "payload": True}
+
+    events = _stream_run(client, state=HANK_AND_WALTER, resume=[answer])
+
+    assert [event["type"] for event in events] == [
+        "RUN_STARTED",
+        "STATE_DELTA",
+        "RUN_FINISHED",
+    ]
+    assert events[1]["delta"] == [
+        {"op": "remove", "path": "/relations/r1"},
+        {"op": "remove", "path": "/characters/h1"},
+    ]
+    assert len(prompts) == 1
+
+    _stream_run(client, state={"characters": {"w1": {"name": "Walter"}}})
+    assert "Since then, the user:\n- removed Hank (no role)" in prompts[1][-2]
+
+
+@pytest.mark.parametrize(
+    ("answer", "model_calls"),
+    [({"status": "resolved", "payload": False}, 1), ({"status": "cancelled"}, 2)],
+)
+def test_denied_removal_changes_nothing(
+    monkeypatch: pytest.MonkeyPatch, answer: dict[str, Any], model_calls: int
+) -> None:
+    """A no and a new message both keep the character. Only the message is answered."""
+    client, prompts, interrupt = _ask_to_remove_hank(monkeypatch)
+    resume = [{"interruptId": interrupt["id"], **answer}]
+
+    events = _stream_run(client, state=HANK_AND_WALTER, resume=resume)
+
+    assert "STATE_DELTA" not in [event["type"] for event in events]
+    assert events[-1]["type"] == "RUN_FINISHED"
+    assert "outcome" not in events[-1]
+    assert len(prompts) == model_calls
+
+    if model_calls == 1:
+        _stream_run(client, state=HANK_AND_WALTER)
+    assert "'id': 'h1'}: A human declined this." in prompts[1][-2]
+
+
+def test_answer_to_a_lost_question_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    """After a restart, a yes must not look as if it worked."""
+    client = _serve_scripted_agent(monkeypatch, lambda messages: ChatResponse())
+    answer = {"interruptId": "gone", "status": "resolved", "payload": True}
+
+    assert _stream_run(client, resume=[answer])[-1]["type"] == "RUN_ERROR"
 
 
 def test_added_characters_get_photos(

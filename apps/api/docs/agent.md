@@ -42,6 +42,12 @@ curl -N localhost:8000/agent -H 'Content-Type: application/json' \
   out as a `STATE_DELTA` as soon as it is complete. The run starts from the
   graph in `state`, `{ characters, relations }`, both keyed by id. A block that
   can't be applied is skipped, and the run records why.
+- A `remove_character` block waits for the user. The run then ends with an
+  `interrupt` outcome that lists the `names`. The next run's `resume` answers
+  it with `{ interruptId, status, payload }`:
+  - `resolved` with `payload: true` removes the characters, and with `false`
+    keeps them. Such a run makes no model call.
+  - `cancelled` keeps them too, and the run answers the new user message.
 - Before the user's message, the model reads a `[Board update]` note with what
   the graph can't show: what its last answer changed, which blocks were
   skipped, what the user has changed since, and each entry of `context`, such
@@ -90,7 +96,8 @@ The code is in three folders:
    - `StepBudget` caps the steps of a run.
    - `TieredApproval` blocks or pauses tool calls that match
      `tool_blocked_rules` or `tool_approval_rules`. On a pause, the CLI
-     asks `y/N`.
+     asks `y/N`. `UiStream` checks each `remove_character` block here too, as
+     if it were a tool call. The rule for it is in `config.toml`.
    - `ToolResultSanitizer` caps tool output at `tool_output_max_chars`. It
      also marks the output as data with an evidence id, such as `E1`.
    - `ContextBudget` summarizes older runs when a call's input passes

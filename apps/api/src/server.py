@@ -9,9 +9,11 @@ from ag_ui.core import (
     PROTOCOL_VERSION,
     BaseEvent,
     CustomEvent,
+    Interrupt,
     RunAgentInput,
     RunErrorEvent,
     RunFinishedEvent,
+    RunFinishedInterruptOutcome,
     RunStartedEvent,
     TextPart,
     TokenUsage,
@@ -203,35 +205,126 @@ def _stream_run(
 
     end: BaseEvent
     try:
-        state = session.begin_run(question)
-        state.shared_state = graph = GraphState.model_validate(run.state or {})
-        before = graph.model_dump()
-        known = set(graph.characters)
-        if note := _write_note(session, run, graph):
-            state.record_message(INJECTED_MESSAGE, agent.llm.build_user_message(note))
-        stream = UiStream(emit, agent.llm, state, graph)
-        try:
-            answer = agent.run_loop(question, state=state, emit=stream.send_event)
-        finally:
-            # A failed run's edits stay on the board too.
-            payload = {"before": before, "after": graph.model_dump()}
-            state.append_event("run", "graph_edited", payload=payload)
-        stream.send_answer(answer)
-        _add_photos(photos, state, graph, known, stream)
+        graph = GraphState.model_validate(run.state or {})
+        if _answer_interrupts(agent, session, run, graph, emit):
+            end = RunFinishedEvent(thread_id=run.thread_id, run_id=run.run_id)
+        else:
+            state = _ask_agent(agent, photos, session, run, question, graph, emit)
+            end = RunFinishedEvent(
+                thread_id=run.thread_id,
+                run_id=run.run_id,
+                usage=[_count_tokens(state)],
+                outcome=_build_interrupt(state, graph),
+            )
     except AllModelsFailed as error:
         end = RunErrorEvent(message=str(error), code="all_models_failed")
     except Exception:
         logger.exception("Run %s in chat %s failed", run.run_id, run.thread_id)
         end = RunErrorEvent(message="The agent failed. Try again.")
-    else:
-        end = RunFinishedEvent(
-            thread_id=run.thread_id, run_id=run.run_id, usage=[_count_tokens(state)]
-        )
 
     # Clients reject any event after the run's last one.
     if naming:
         naming.join()
     emit(end)
+
+
+def _answer_interrupts(
+    agent: Agent,
+    session: Session,
+    run: RunAgentInput,
+    graph: GraphState,
+    emit: Callable[[BaseEvent], None],
+) -> bool:
+    """Apply or skip the removals that an earlier run asked the user about.
+
+    A new message cancels the question, which counts as a no.
+
+    Args:
+        agent: The agent.
+        session: The chat's session. Its log has the removals on hold.
+        run: The run's input. Each interrupt's id is the run that asked.
+        graph: The graph on the board now.
+        emit: Receives each removal.
+
+    Returns:
+        Whether the user answered. Such a run makes no model call.
+
+    Raises:
+        LookupError: The removals are gone, because the server restarted.
+    """
+    answers = run.resume or []
+    for answer in answers:
+        asked = RunState(answer.interrupt_id, task="", event_store=session.event_store)
+        if answer.status == "resolved" and not asked.has_event("block_held"):
+            raise LookupError(f"Run {asked.run_id} holds no removals.")
+        UiStream(emit, agent, asked, graph).answer_held(answer.payload is True)
+    return any(answer.status == "resolved" for answer in answers)
+
+
+def _ask_agent(
+    agent: Agent,
+    photos: CharacterService,
+    session: Session,
+    run: RunAgentInput,
+    question: str,
+    graph: GraphState,
+    emit: Callable[[BaseEvent], None],
+) -> RunState:
+    """Let the agent answer the user's message and edit the graph.
+
+    Args:
+        agent: The agent.
+        photos: Finds the photos of the characters the agent adds.
+        session: The chat's session.
+        run: The run's input.
+        question: The user's message.
+        graph: The graph on the board.
+        emit: Receives each event.
+
+    Returns:
+        The finished run.
+    """
+    state = session.begin_run(question)
+    state.shared_state = graph
+    before = graph.model_dump()
+    known = set(graph.characters)
+    if note := _write_note(session, run, graph):
+        state.record_message(INJECTED_MESSAGE, agent.llm.build_user_message(note))
+    stream = UiStream(emit, agent, state, graph)
+    try:
+        answer = agent.run_loop(question, state=state, emit=stream.send_event)
+    finally:
+        # A failed run's edits stay on the board too.
+        payload = {"before": before, "after": graph.model_dump()}
+        state.append_event("run", "graph_edited", payload=payload)
+    stream.send_answer(answer)
+    _add_photos(photos, state, graph, known, stream)
+    return state
+
+
+def _build_interrupt(
+    state: RunState, graph: GraphState
+) -> RunFinishedInterruptOutcome | None:
+    """Ask the user about the characters a run wants to remove.
+
+    Args:
+        state: The finished run.
+        graph: The graph after the run.
+
+    Returns:
+        One interrupt that names them all. None if nothing is on hold.
+    """
+    held = dict.fromkeys(e.data["block"]["id"] for e in state.list_events("block_held"))
+    if not held:
+        return None
+    names = [graph.characters[id_].name or "unnamed" for id_ in held]
+    return RunFinishedInterruptOutcome(
+        interrupts=[
+            Interrupt(
+                id=state.run_id, reason="remove_characters", metadata={"names": names}
+            )
+        ]
+    )
 
 
 def _write_note(session: Session, run: RunAgentInput, graph: GraphState) -> str:

@@ -95,7 +95,7 @@ def main() -> None:
     agent = build_agent(settings)
     state = Session.begin_session().begin_run(question)
     state.shared_state = graph = GraphState()
-    stream = UiStream(lambda event: None, agent.llm, state, graph)
+    stream = UiStream(lambda event: None, agent, state, graph)
     try:
         answer = agent.run_loop(question, state=state, emit=stream.send_event)
     except RunPaused as paused:

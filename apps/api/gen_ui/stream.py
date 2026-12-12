@@ -26,14 +26,21 @@ from ag_ui.core import (
 from pydantic import ValidationError
 from pydantic_core import from_json
 
-from agent.agent import ModelCallStarted, RunEvent
+from agent.agent import Agent, ModelCallStarted, RunEvent
 from agent.event_store import RunState
-from agent.llm_service import LLMService
+from agent.middleware import Deny, Pause
 from agent.models import JsonObject
 from agent.providers import ChatChunk, ChatResponse, ToolCall, ToolResult, Usage
 
-from .blocks import BlockAnswer, MessageBlock, read_blocks, read_text
-from .graph import BlockSkipped, GraphState, apply_block
+from .blocks import (
+    BlockAnswer,
+    GraphBlock,
+    MessageBlock,
+    RemoveCharacter,
+    read_blocks,
+    read_text,
+)
+from .graph import BlockSkipped, GraphState, apply_block, get_character_id
 
 
 class UiStream:
@@ -42,7 +49,7 @@ class UiStream:
     def __init__(
         self,
         send: Callable[[BaseEvent], None],
-        llm: LLMService,
+        agent: Agent,
         run: RunState,
         graph: GraphState,
     ) -> None:
@@ -50,12 +57,12 @@ class UiStream:
 
         Args:
             send: Receives the AG-UI events.
-            llm: The model service, for the size of the context window.
-            run: The run, which records the blocks that were skipped.
+            agent: The agent, for its token budget and its guardrails.
+            run: The run, which records the blocks that were skipped or held.
             graph: The graph on the board. The model's blocks change it.
         """
         self._send = send
-        self._llm = llm
+        self._agent = agent
         self._run = run
         self._graph = graph
         self._message_id = ""
@@ -120,6 +127,13 @@ class UiStream:
         if changes:
             self._send(StateDeltaEvent.model_validate({"delta": changes}))
 
+    def answer_held(self, approved: bool) -> None:
+        """Apply the blocks the run held, or skip them if the user said no."""
+        answer = "human_approved" if approved else "human_denied"
+        for held in self._run.list_events("block_held"):
+            self._run.append_event("on_resume", answer, key=held.key)
+            self._apply_block(held.data["block"])
+
     def _apply_blocks(self, blocks: list[JsonObject]) -> None:
         """Apply the complete blocks that are not done yet, one event each.
 
@@ -128,18 +142,48 @@ class UiStream:
         """
         for raw in blocks[self._blocks_done :]:
             self._blocks_done += 1
-            try:
-                [block] = BlockAnswer.model_validate({"blocks": [raw]}).blocks
-                if isinstance(block, MessageBlock):
-                    continue
-                changes = apply_block(self._graph, block)
-            except ValidationError:
-                self._record_skip(raw, "It does not match the schema.")
-            except BlockSkipped as skipped:
-                self._record_skip(raw, str(skipped))
-            else:
-                if changes:
-                    self._send(StateDeltaEvent.model_validate({"delta": changes}))
+            self._apply_block(raw)
+
+    def _apply_block(self, raw: JsonObject) -> None:
+        """Apply one complete block, hold it for the user, or skip it."""
+        try:
+            [block] = BlockAnswer.model_validate({"blocks": [raw]}).blocks
+            if isinstance(block, MessageBlock) or self._hold_removal(block):
+                return
+            changes = apply_block(self._graph, block)
+        except ValidationError:
+            self._record_skip(raw, "It does not match the schema.")
+        except BlockSkipped as skipped:
+            self._record_skip(raw, str(skipped))
+        else:
+            if changes:
+                self._send(StateDeltaEvent.model_validate({"delta": changes}))
+
+    def _hold_removal(self, block: GraphBlock) -> bool:
+        """Check a removal like a tool call, and hold it if the user must approve.
+
+        Args:
+            block: The block to check. Only removals of characters are held.
+
+        Returns:
+            Whether the block is on hold.
+
+        Raises:
+            BlockSkipped: The character is unknown, or the removal was denied.
+        """
+        if not isinstance(block, RemoveCharacter):
+            return False
+        block.id = get_character_id(self._graph, block.id)
+        call = ToolCall(id=block.id, name=block.type, arguments={"id": block.id})
+        decision = self._agent.middleware.consult_seam("before_tool", self._run, call)
+        if isinstance(decision, Deny):
+            raise BlockSkipped(decision.reason)
+        if not isinstance(decision, Pause):
+            return False
+        self._run.append_event(
+            "answer", "block_held", key=decision.key, block=block.model_dump()
+        )
+        return True
 
     def _apply_last_block(self) -> None:
         """Apply the block the stream ended on, unless it was cut off."""
@@ -198,7 +242,7 @@ class UiStream:
         self._send(
             CustomEvent(
                 name="context_usage",
-                value={"used": used, "window": self._llm.token_budget},
+                value={"used": used, "window": self._agent.llm.token_budget},
             )
         )
 

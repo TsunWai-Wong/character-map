@@ -98,9 +98,11 @@ review_fail_open = true
 # find_plot returns its plot and cast text, then episode summaries.
 tool_output_max_chars = 16000
 # Each rule is { pattern = "<regex>", reason = "<why>" }, matched against
-# "<tool name> <JSON arguments>".
+# "<tool name> <JSON arguments>". A remove_character block is checked the same way.
 tool_blocked_rules = []
-tool_approval_rules = []
+tool_approval_rules = [
+    { pattern = "^remove_character ", reason = "Removing a character needs the user's approval." },
+]
 step_budget_max = 16
 step_budget_min = 0
 

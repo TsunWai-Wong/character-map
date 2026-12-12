@@ -62,7 +62,7 @@ class UpdateRelation(Block):
 
 
 class RemoveCharacter(Block):
-    """Remove the character with this id, and its relations."""
+    """Ask the user to remove the character with this id, and its relations."""
 
     type: Literal["remove_character"]
     id: str

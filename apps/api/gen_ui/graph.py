@@ -136,8 +136,8 @@ def apply_block(graph: GraphState, block: GraphBlock) -> list[JsonObject]:
 
         case AddRelation():
             relation = Relation(
-                source=_get_character(graph, block.source),
-                target=_get_character(graph, block.target),
+                source=get_character_id(graph, block.source),
+                target=get_character_id(graph, block.target),
                 label=block.label,
             )
             relation_id = _make_id(block.label)
@@ -146,7 +146,7 @@ def apply_block(graph: GraphState, block: GraphBlock) -> list[JsonObject]:
             return [_set_value(f"/relations/{relation_id}", value)]
 
         case UpdateCharacter():
-            character_id = _get_character(graph, block.id)
+            character_id = get_character_id(graph, block.id)
             changes = block.model_dump(include={"name", "role"}, exclude_none=True)
             for field, value in changes.items():
                 setattr(graph.characters[character_id], field, value)
@@ -160,7 +160,7 @@ def apply_block(graph: GraphState, block: GraphBlock) -> list[JsonObject]:
             return [_set_value(f"/relations/{block.id}/label", block.label)]
 
         case RemoveCharacter():
-            character_id = _get_character(graph, block.id)
+            character_id = get_character_id(graph, block.id)
             relation_ids = [
                 relation_id
                 for relation_id, relation in graph.relations.items()
@@ -201,7 +201,7 @@ def _find_character(graph: GraphState, name_or_id: str) -> str | None:
     return None
 
 
-def _get_character(graph: GraphState, name_or_id: str) -> str:
+def get_character_id(graph: GraphState, name_or_id: str) -> str:
     """Return the id of a character, or raise BlockSkipped."""
     character_id = _find_character(graph, name_or_id)
     if character_id is None:

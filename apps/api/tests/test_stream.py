@@ -4,11 +4,11 @@ from ag_ui.core import BaseEvent, StateDeltaEvent, TextMessageContentEvent
 
 from agent.agent import ModelCallStarted
 from agent.event_store import RunState
-from agent.llm_service import LLMService
 from agent.models import JsonObject
 from agent.providers import ChatChunk, ChatResponse
 from gen_ui.graph import Character, GraphState
 from gen_ui.stream import UiStream
+from src.main import build_agent
 from tests.fakes import make_settings, write_answer
 
 WALTER: JsonObject = {"type": "add_character", "name": "Walter"}
@@ -44,8 +44,8 @@ def _stream(
             sent.append(f"{change.op} {change.path.rpartition('-')[0]}")
 
     run = RunState.begin_run("Who is in it?")
-    llm = LLMService(make_settings())
-    stream = UiStream(note, llm, run, graph or GraphState())
+    agent = build_agent(make_settings())
+    stream = UiStream(note, agent, run, graph or GraphState())
     stream.send_event(ModelCallStarted())
     for piece in pieces:
         stream.send_event(ChatChunk(text=piece))
@@ -99,6 +99,23 @@ def test_bad_blocks_are_skipped_and_recorded() -> None:
         ("add_character", "It does not match the schema."),
         ("add_relation", "No character 'Jesse' in the graph."),
         ("add_planet", "It does not match the schema."),
+    ]
+
+
+def test_removal_waits_for_the_user() -> None:
+    """A removal changes nothing yet. One of an unknown character is skipped."""
+    graph = GraphState(characters={"w1": Character(name="Walter")})
+    remove_walter = {"type": "remove_character", "id": "Walter"}
+    remove_gus = {"type": "remove_character", "id": "gus"}
+
+    sent, run = _stream(write_answer(remove_walter, remove_gus, JESSE), graph=graph)
+
+    assert sent == ["add /characters/jesse"]
+    assert "w1" in graph.characters
+    [held] = run.list_events("block_held")
+    assert held.data["block"] == {"type": "remove_character", "id": "w1"}
+    assert _list_skips(run) == [
+        ("remove_character", "No character 'gus' in the graph.")
     ]
 
 
