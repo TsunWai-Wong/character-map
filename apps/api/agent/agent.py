@@ -325,6 +325,7 @@ class Agent:
             messages=self.context.build_messages(state),
             on_chunk=send_chunk,
             system=self.context.build_system_prompt(
+                state,
                 skills=self.skills.get_menu() if self.skills else None,
                 skill_docs=self.skills.get_active_docs() if self.skills else None,
             ),

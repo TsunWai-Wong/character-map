@@ -254,6 +254,33 @@ def test_agent_streams_blocks_as_one_message(monkeypatch: pytest.MonkeyPatch) ->
     assert seen[1][1].text == "Jonas and Martha.\n\nAnyone else?"
 
 
+def test_model_sees_graph_on_every_call(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The prompt ends with the panel's graph, then with what the run added."""
+    jesse = write_answer({"type": "add_character", "name": "Jesse"})
+    find_plot = ToolCall(id="call-1", name="find_plot", arguments={"title": "Dark"})
+    replies = [ChatResponse(text=jesse, tool_calls=[find_plot]), ChatResponse()]
+    prompts: list[str] = []
+
+    def stream_chat(
+        self: GeminiProvider, *, system: str, **kwargs: object
+    ) -> Iterator[ChatChunk | ChatResponse]:
+        prompts.append(system)
+        reply = replies.pop(0)
+        if reply.text:
+            yield ChatChunk(text=reply.text)
+        yield reply
+
+    client = _serve_scripted_agent(monkeypatch, lambda messages: ChatResponse())
+    monkeypatch.setattr(GeminiProvider, "stream_chat", stream_chat)
+    graph = {"characters": {"w1": {"name": "Walter", "role": "cook"}}}
+
+    client.post("/agent", json={**_run_input(), "state": graph})
+
+    assert "- w1: Walter (cook)" in prompts[0]
+    assert "Jesse" not in prompts[0]
+    assert "Jesse (no role)" in prompts[1]
+
+
 def test_stopped_run_sends_its_reason(monkeypatch: pytest.MonkeyPatch) -> None:
     """A guardrail's answer never streams, but still reaches the chat."""
     client = _serve_scripted_agent(monkeypatch, lambda messages: ChatResponse())

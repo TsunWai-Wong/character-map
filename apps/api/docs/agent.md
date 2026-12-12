@@ -1,8 +1,8 @@
 # The character-graph agent
 
-Ask about a movie or series. The agent answers with a Mermaid graph of the
-main characters and their relations, then a list of each character's image
-URL.
+Ask about a movie or series. The agent maps its characters and their
+relations as a graph, and edits that graph when you ask. The CLI prints the
+reply, then the graph:
 
 ```sh
 uv run python -m src.main "Who are the main characters in Breaking Bad?"
@@ -38,6 +38,10 @@ curl -N localhost:8000/agent -H 'Content-Type: application/json' \
 - The model answers in JSON, as a list of blocks, but clients never see it.
   The server sends only the text of the `message` blocks, as one message with
   a blank line between blocks.
+- The other blocks edit the graph of characters and relations. Each one goes
+  out as a `STATE_DELTA` as soon as it is complete. The run starts from the
+  graph in `state`, `{ characters, relations }`, both keyed by id. A block that
+  can't be applied is skipped, and the run records why.
 - After each model call, `CUSTOM` `context_usage` carries `{ used, window }`:
   that call's input and output tokens, without thinking, and the model's token
   budget. It drops on the first call after `ContextBudget` summarizes older
@@ -61,16 +65,17 @@ The code is in three folders:
   knows nothing about blocks or AG-UI.
 - `gen_ui/` is what the chat panel needs. `blocks.py` has the JSON Schema of
   the answer and reads the text out of it, even before the JSON is complete.
-  `stream.py` turns a run's events into AG-UI events.
+  `graph.py` has the graph and applies the blocks to it. `stream.py` turns a
+  run's events into AG-UI events.
 - `src/` is the app: the movie tools, settings, server and CLI.
 
 `src/main.py` `build_agent()` puts them together:
 
 1. **Prompt.** `prompts/character_graph.md` tells the model to call
-   `find_plot`, list every character the plot or cast list names, call
-   `find_character_photos` once, and answer in a fixed Markdown shape, which
-   arrives inside `message` blocks. Each edge must read as a sentence the tool
-   text states, such as "Saito hires Cobb".
+   `find_plot`, list every character the plot or cast list names, and edit
+   the graph in blocks. Each relation must read as a sentence the tool
+   text states, such as "Saito hires Cobb". The prompt ends with the graph as
+   it is now, rebuilt before each model call.
 2. **Tools.** The two tools in `docs/movie_tools.md`.
 3. **Models.** `LLMService` tries `LLM_CHAIN` in order. A model that is rate
    limited rests for `llm_unavailable_rest_seconds`, and the next one answers.

@@ -235,6 +235,8 @@ class RunState:
     parent_run_id: str | None = None
     workspace_ref: str = ""
     event_store: EventStore = field(default_factory=EventStore)
+    # What the user and the agent both edit. The model reads it as text.
+    shared_state: object = None
 
     @classmethod
     def begin_run(

@@ -20,7 +20,14 @@ const FAILED = "The agent couldn't answer. Try again."
 // bottom centre (see agent-composer.tsx). Sending a message opens it again.
 function AgentPanel({ suggestedQueries }: { suggestedQueries: string[] }) {
   // One agent per chat. Its thread id is the chat's session on the server.
-  const [agent] = useState(() => new HttpAgent({ url: AGENT_URL }))
+  // Its state is the graph, which the agent's changes need to find in place.
+  const [agent] = useState(
+    () =>
+      new HttpAgent({
+        url: AGENT_URL,
+        initialState: { characters: {}, relations: {} },
+      })
+  )
   // The model names the chat during its first run.
   const [title, setTitle] = useState("New chat")
   const [messages, setMessages] = useState<ChatMessage[]>([])

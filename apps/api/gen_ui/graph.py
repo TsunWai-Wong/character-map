@@ -40,6 +40,26 @@ class GraphState(BaseModel):
     characters: dict[str, Character] = Field(default_factory=dict)
     relations: dict[str, Relation] = Field(default_factory=dict)
 
+    def __str__(self) -> str:
+        """Write the graph as short lines with ids, for the model to read."""
+        characters = [
+            f"- {character_id}: {character.name} ({character.role or 'no role'})"
+            for character_id, character in self.characters.items()
+        ]
+        relations = [
+            f"- {relation_id}: {self.characters[relation.source].name}"
+            f" -- {relation.label} --> {self.characters[relation.target].name}"
+            for relation_id, relation in self.relations.items()
+        ]
+        return "\n".join(
+            [
+                "Characters in the graph:",
+                *(characters or ["none"]),
+                "Relations in the graph:",
+                *(relations or ["none"]),
+            ]
+        )
+
 
 class BlockSkipped(Exception):
     """The graph cannot take a block. The message says why."""

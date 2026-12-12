@@ -199,7 +199,7 @@ def _stream_run(
     end: BaseEvent
     try:
         state = session.begin_run(question)
-        graph = GraphState.model_validate(run.state or {})
+        state.shared_state = graph = GraphState.model_validate(run.state or {})
         stream = UiStream(emit, agent.llm, state, graph)
         answer = agent.run_loop(question, state=state, emit=stream.send_event)
         stream.send_answer(answer)

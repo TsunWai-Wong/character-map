@@ -1,10 +1,11 @@
 """Tests that the character agent is composed and runs its loop."""
 
+import sys
+
 import pytest
 
 from agent.providers import ChatResponse, Message, ToolCall
-from src.config import Settings
-from src.main import build_agent
+from src.main import build_agent, main
 from tests.fakes import make_settings, script_model
 
 MIDDLEWARE = ("StepBudget", "TieredApproval", "ToolResultSanitizer", "ContextBudget")
@@ -69,10 +70,12 @@ def test_run_loop_sends_tool_result_back(monkeypatch: pytest.MonkeyPatch) -> Non
 
 
 @pytest.mark.live
-def test_character_graph_live() -> None:
-    """The real agent answers with a Mermaid graph and image URLs."""
-    answer = build_agent(Settings()).run_loop(
-        "Who are the main characters in Breaking Bad?"
+def test_character_graph_live(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The CLI prints the graph the real agent made."""
+    monkeypatch.setattr(sys, "argv", ["main", "Map the characters of Breaking Bad"])
+    main()
+    assert (
+        "Walter White" in capsys.readouterr().out.split("Characters in the graph:")[1]
     )
-    assert "```mermaid" in answer
-    assert "https://" in answer

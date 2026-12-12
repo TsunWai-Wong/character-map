@@ -115,6 +115,19 @@ def test_remove_relation_keeps_characters(graph: GraphState) -> None:
     assert len(graph.characters) == 3
 
 
+def test_graph_prints_its_ids(graph: GraphState) -> None:
+    """The model gets the ids to edit by, and no images."""
+    assert str(graph).splitlines() == [
+        "Characters in the graph:",
+        "- walter-1: Walter White (no role)",
+        "- jesse-1: Jesse (student)",
+        "- hank-1: Hank (no role)",
+        "Relations in the graph:",
+        "- partner-1: Walter White -- partner --> Jesse",
+        "- chases-1: Hank -- chases --> Walter White",
+    ]
+
+
 @pytest.mark.parametrize(
     "block",
     [
