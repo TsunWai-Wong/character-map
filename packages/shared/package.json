@@ -15,7 +15,6 @@
     "typescript": "^5"
   },
   "exports": {
-    "./types": "./src/types.ts",
     "./mock-data": "./src/mock-data.ts"
   }
 }

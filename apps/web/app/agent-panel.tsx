@@ -1,39 +1,61 @@
 "use client"
 
-import { useState, useTransition } from "react"
+import { useState, useTransition, type RefObject } from "react"
+import { flushSync } from "react-dom"
+import { HttpAgent, type ResumeEntry } from "@ag-ui/client"
+import { useReactFlow } from "@xyflow/react"
 import { ChevronLeft, ChevronRight, Sparkles } from "lucide-react"
 
 import { Button } from "@workspace/ui/components/button"
 import { cn } from "@workspace/ui/lib/utils"
 
-import { askAgent } from "./actions"
 import { AgentComposer, FADE_IN, FADE_OUT } from "./agent-composer"
 import { ChatMessages } from "./chat-messages"
-import type { ChatMessage } from "./types"
+import { applyEdit, placeBelow, readGraph, readSelection } from "./graph-state"
+import type {
+  BoardHistory,
+  CharacterNodeType,
+  ChatMessage,
+  ContextUsage,
+  GraphState,
+  Step,
+} from "./types"
+
+// POST /agent in apps/api/src/server.py.
+const AGENT_URL = `${process.env.NEXT_PUBLIC_AGENT_API_URL}/agent`
+const FAILED = "The agent couldn't answer. Try again."
 
 // The chat panel on the right. Its top bar can minimize it: the panel shrinks
 // into its corner, leaving just the toggle, while the message box floats to the
 // bottom centre (see agent-composer.tsx). Sending a message opens it again.
 function AgentPanel({
-  chatTitle,
-  contextWindow,
   suggestedQueries,
+  historyRef,
 }: {
-  chatTitle: string
-  contextWindow: number
   suggestedQueries: string[]
+  historyRef: RefObject<BoardHistory>
 }) {
+  // One agent per chat. Its thread id is the chat's session on the server.
+  const [agent] = useState(() => new HttpAgent({ url: AGENT_URL }))
+  const flow = useReactFlow<CharacterNodeType>()
+  // The model names the chat during its first run.
+  const [title, setTitle] = useState("New chat")
   const [messages, setMessages] = useState<ChatMessage[]>([])
-  const [sessionId, setSessionId] = useState<string | null>(null)
   const [draft, setDraft] = useState("")
   const [minimized, setMinimized] = useState(false)
+  // How full the model's context was at its latest call, from 0 to 1.
+  const [contextUsed, setContextUsed] = useState(0)
+  // The characters the agent wants to remove, while it waits for a yes or no.
+  const [toRemove, setToRemove] = useState<string[]>([])
   const [isPending, startTransition] = useTransition()
-  // A rough estimate of the conversation so far, at about four characters a
-  // token, as a share of the model's context window.
-  const contextUsed =
-    messages.reduce((sum, message) => sum + message.text.length, 0) /
-    4 /
-    contextWindow
+
+  function add(
+    role: "user" | "agent",
+    text: string,
+    id: string = crypto.randomUUID()
+  ) {
+    setMessages((current) => [...current, { id, role, text }])
+  }
 
   function send(text: string) {
     const prompt = text.trim()
@@ -41,17 +63,125 @@ function AgentPanel({
 
     setDraft("")
     setMinimized(false)
+    add("user", prompt)
+    agent.addMessage({ id: crypto.randomUUID(), role: "user", content: prompt })
+    run({ status: "cancelled" }, thinkingStep())
+  }
+
+  function answerRemoval(approved: boolean) {
+    const names = toRemove.join(", ")
+    run(
+      { status: "resolved", payload: approved },
+      approved
+        ? startStep("board", `Removing ${names}`, `Removed ${names}`)
+        : startStep("board", `Keeping ${names}`, `Kept ${names}`)
+    )
+  }
+
+  // Runs the agent and logs its work in the chat, starting with `firstStep`.
+  // The client refuses to while a question about removals is open, so every
+  // run answers it.
+  function run(answer: Omit<ResumeEntry, "interruptId">, firstStep: Step) {
+    const resume = agent.pendingInterrupts.map(({ id }) => ({
+      interruptId: id,
+      ...answer,
+    }))
+    setToRemove([])
+    agent.setState(readGraph(flow.getNodes(), flow.getEdges()))
+    const history = historyRef.current
+    const edits = history.edits
+    history.edits = []
+    let wereEditsRead = false
+    const nextPosition = placeBelow(flow.getNodes())
+    const workId = crypto.randomUUID()
     setMessages((current) => [
       ...current,
-      { id: crypto.randomUUID(), role: "user", text: prompt },
+      { id: workId, role: "work", steps: [firstStep] },
     ])
+    const updateSteps = (update: (steps: Step[]) => Step[]) =>
+      setMessages((current) =>
+        current.map((message) =>
+          message.role === "work" && message.id === workId
+            ? { ...message, steps: update(message.steps) }
+            : message
+        )
+      )
+    const show = (step: Step) => updateSteps((steps) => putStep(steps, step))
+    // How the steps still active at the end of the run turned out.
+    let outcome: Step["status"] = "failed"
     startTransition(async () => {
-      const reply = await askAgent(prompt, sessionId)
-      setSessionId(reply.sessionId)
-      setMessages((current) => [
-        ...current,
-        { id: crypto.randomUUID(), role: "agent", text: reply.text },
-      ])
+      try {
+        await agent.runAgent(
+          { context: readSelection(flow), resume, forwardedProps: { edits } },
+          {
+            onStepStartedEvent: () => {
+              wereEditsRead = true
+              show(thinkingStep())
+            },
+            // The buffer holds the thoughts before this event.
+            onReasoningMessageContentEvent: ({
+              event,
+              reasoningMessageBuffer,
+            }) => show(thinkingStep(reasoningMessageBuffer + event.delta)),
+            onToolCallEndEvent: ({ event, toolCallName, toolCallArgs }) =>
+              show(toolStep(event.toolCallId, toolCallName, toolCallArgs)),
+            onToolCallResultEvent: ({ event }) =>
+              updateSteps((steps) =>
+                steps.map((step) =>
+                  step.id === event.toolCallId
+                    ? { ...step, status: "done" }
+                    : step
+                )
+              ),
+            // The client patches `state`, its own copy, after this. It never
+            // has the user's edits during the run; only the board does.
+            onStateDeltaEvent: ({ event, state }) => {
+              show(
+                startStep("board", "Updating the board", "Updated the board")
+              )
+              // Draw now, so the next change finds the cards this one adds.
+              history.by = "agent"
+              flushSync(() =>
+                applyEdit(flow, state as GraphState, event.delta, nextPosition)
+              )
+              history.by = "user"
+            },
+            onCustomEvent: ({ event }) => {
+              if (event.name === "chat_title") setTitle(event.value as string)
+              if (event.name !== "context_usage") return
+              const usage = event.value as ContextUsage
+              setContextUsed(usage.used / usage.window)
+            },
+            onTextMessageStartEvent: ({ event }) => {
+              updateSteps(dropThinking)
+              add("agent", "", event.messageId)
+            },
+            onTextMessageContentEvent: ({ event }) =>
+              setMessages((current) =>
+                appendText(current, event.messageId, event.delta)
+              ),
+            onRunFinishedEvent: () => {
+              outcome = "done"
+            },
+            onRunErrorEvent: () => add("agent", FAILED),
+          }
+        )
+      } catch {
+        // The request or its stream failed. A RUN_ERROR comes as an event.
+        add("agent", FAILED)
+      }
+      // The run failed early, or only removed or kept characters, so the model
+      // has not seen these. The next message sends them again.
+      if (!wereEditsRead) history.edits.unshift(...edits)
+      updateSteps((steps) =>
+        dropThinking(steps).map((step) =>
+          step.status === "active" ? { ...step, status: outcome } : step
+        )
+      )
+      // After a failed run, the last question is still open.
+      const [question] = agent.pendingInterrupts
+      setToRemove(question?.metadata?.names ?? [])
+      if (question) setMinimized(false)
     })
   }
 
@@ -82,7 +212,7 @@ function AgentPanel({
                 minimized ? FADE_OUT : FADE_IN
               )}
             >
-              {chatTitle}
+              {title}
             </h2>
           </header>
 
@@ -92,7 +222,11 @@ function AgentPanel({
               minimized ? FADE_OUT : FADE_IN
             )}
           >
-            <ChatMessages messages={messages} isPending={isPending} />
+            <ChatMessages
+              messages={messages}
+              toRemove={toRemove}
+              onAnswerRemoval={answerRemoval}
+            />
 
             {/* Suggestions only fill the empty state, leaving the chat more room. */}
             <div className="flex flex-col gap-0.5 px-4">
@@ -125,6 +259,56 @@ function AgentPanel({
       />
     </>
   )
+}
+
+// The chat with more text at the end of one message.
+function appendText(messages: ChatMessage[], id: string, delta: string) {
+  return messages.map((message) =>
+    message.role !== "work" && message.id === id
+      ? { ...message, text: message.text + delta }
+      : message
+  )
+}
+
+function dropThinking(steps: Step[]) {
+  return steps.filter(({ kind }) => kind !== "thinking")
+}
+
+// Makes a step the latest one. One with the same id that had already started
+// moves to the end, and thinking goes away once anything follows it.
+function putStep(steps: Step[], step: Step) {
+  const others = dropThinking(steps)
+  const started = others.find(({ id }) => id === step.id)
+  return [...others.filter((other) => other !== started), started ?? step]
+}
+
+// Without an id of its own, a step is the run's only one of its kind: a run
+// changes the board in many small events, all shown as one step.
+function startStep(
+  kind: Step["kind"],
+  doing: string,
+  done: string,
+  id: string = kind
+): Step {
+  return { id, kind, status: "active", doing, done }
+}
+
+// Each thought is a bold heading and a few sentences; only the latest heading
+// shows.
+function thinkingStep(thoughts = "") {
+  const heading = [...thoughts.matchAll(/\*\*(.+?)\*\*/g)].at(-1)?.[1]
+  return startStep(
+    "thinking",
+    heading ? `Thinking: ${heading}` : "Thinking",
+    "Thought"
+  )
+}
+
+function toolStep(id: string, name: string, args: Record<string, unknown>) {
+  if (name !== "find_plot")
+    return startStep("tool", `Using ${name}`, `Used ${name}`, id)
+  const plot = `the plot of ${String(args.title)}`
+  return startStep("plot", `Reading ${plot}`, `Read ${plot}`, id)
 }
 
 export { AgentPanel }

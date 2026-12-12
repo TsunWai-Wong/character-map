@@ -85,6 +85,9 @@ class Settings(BaseSettings):
     sandbox_proxy_url: NonBlankStr
     sandbox_image: NonBlankStr
 
+    # From .env: the web app origins that may call the API from a browser
+    cors_origins: list[str]
+
     # From config.toml
     http_timeout_s: PositiveFloat
     http_retries: NonNegativeInt
@@ -109,11 +112,13 @@ class Settings(BaseSettings):
     plot_episodes_max: PositiveInt
     fandom_search_limit: PositiveInt
     fandom_character_categories: list[NonBlankStr]
+    fandom_skip_categories: list[NonBlankStr]
     photo_characters_max: PositiveInt
 
     # From config.toml: agent and models
     agent_max_steps: PositiveInt
     prompts_dir: Path
+    gemini_thinking_level: ReasoningEffort
     llm_max_attempts: PositiveInt
     llm_timeout_seconds: PositiveFloat
     llm_token_budget: PositiveInt
@@ -123,6 +128,10 @@ class Settings(BaseSettings):
     evaluator_timeout_seconds: PositiveFloat
     evaluator_max_attempts: PositiveInt
     evaluator_backoff_seconds: NonNegativeFloat
+
+    # From config.toml: chat titles
+    chat_title_max_chars: PositiveInt
+    chat_title_timeout_seconds: PositiveFloat
 
     # From config.toml: guardrails
     guard_injection_threshold: Probability

@@ -14,7 +14,7 @@ Run `pnpm install && pnpm dev`, then open http://localhost:3000.
 - `packages/eslint-config`, `packages/typescript-config`: shared tooling config.
 - `design-system`: reference cards for the UI primitives.
 
-The agent backend is a mock: `apps/web/app/actions.ts` returns a canned reply.
+The chat panel runs the agent in `apps/api` over AG-UI. See `apps/api/docs/agent.md` to start it.
 
 ## Using components
 

@@ -60,28 +60,45 @@ class MediaWikiAdapter:
         params: dict[str, ParamValue] = {"titles": title, "redirects": 1}
         return self._read_page(self._query_pages(wiki, params))
 
-    def fetch_photo(self, wiki: str, title: str, categories: list[str]) -> Photo | None:
-        """Return the main image of the page with this title.
+    def fetch_photos(
+        self, wiki: str, titles: list[str], skip_categories: list[str]
+    ) -> dict[str, Photo]:
+        """Return the main image of each page with one of these titles.
 
-        Redirects are followed, so an alias such as "Saul Goodman" finds the
-        "Jimmy McGill" page.
+        One request covers them all. Redirects are followed, so an alias such
+        as "Saul Goodman" finds the "Jimmy McGill" page.
 
         Args:
             wiki: The wiki's name, such as "breakingbad".
-            title: The page's title, such as a character name.
-            categories: Words, one of which a category of the page must
-                contain, such as "character". Case is ignored.
+            titles: The pages' titles, such as character names. The API takes
+                at most 50.
+            skip_categories: Words that no category of a page may contain,
+                such as "disambig". Case is ignored.
 
         Returns:
-            The image, or None if there is no such page, it has no image or
-            none of its categories match.
+            The images, by the title that was asked for. Titles without a page
+            or an image are left out.
 
         Raises:
             ProviderError: The call failed or the reply was malformed.
         """
-        params: dict[str, ParamValue] = {"titles": title, "redirects": 1}
-        photos = self._query_photos(wiki, params, categories)
-        return photos[0] if photos else None
+        fetched = self._query_photos(
+            wiki, {"titles": "|".join(titles), "redirects": 1, "pilimit": "max"}
+        )
+        pages = self._read_photos(fetched, skip_categories, has_category=False)
+        photos = {photo.name: photo for photo in pages}
+        with guard_parsing(self.source):
+            query = fetched.data.get("query", {})
+            moves = [*query.get("normalized", []), *query.get("redirects", [])]
+            moved = {move["from"]: move["to"] for move in moves}
+        found = {}
+        for title in titles:
+            # A title can be normalized first, then redirected.
+            page = moved.get(title, title)
+            page = moved.get(page, page)
+            if page in photos:
+                found[title] = photos[page]
+        return found
 
     def search_photos(
         self, wiki: str, query: str, limit: int, categories: list[str]
@@ -108,24 +125,21 @@ class MediaWikiAdapter:
             "gsrnamespace": 0,
             "gsrlimit": limit,
         }
-        return self._query_photos(wiki, params, categories)
+        fetched = self._query_photos(wiki, params)
+        return self._read_photos(fetched, categories, has_category=True)
 
-    def _query_photos(
-        self, wiki: str, params: dict[str, ParamValue], categories: list[str]
-    ) -> list[Photo]:
+    def _query_photos(self, wiki: str, params: dict[str, ParamValue]) -> Fetched:
         """Ask for pages with their main image, URL and categories.
 
         Args:
             wiki: The wiki's name.
             params: What picks the pages, such as titles or a search.
-            categories: Words, one of which a category of the page must
-                contain. Case is ignored.
 
         Returns:
-            The images, in the reply's page order.
+            The raw reply.
 
         Raises:
-            ProviderError: The call failed or the reply was malformed.
+            ProviderError: The call failed.
         """
         base: dict[str, ParamValue] = {
             "action": "query",
@@ -136,7 +150,25 @@ class MediaWikiAdapter:
             "inprop": "url",
             "cllimit": "max",
         }
-        fetched = self._http.get_json(self._find_api_url(wiki), {**base, **params})
+        return self._http.get_json(self._find_api_url(wiki), {**base, **params})
+
+    def _read_photos(
+        self, fetched: Fetched, categories: list[str], has_category: bool
+    ) -> list[Photo]:
+        """Return the main image of each page that fits.
+
+        Args:
+            fetched: The reply.
+            categories: Words to look for in a page's categories. Case is
+                ignored.
+            has_category: Whether a page must have such a category, or must not.
+
+        Returns:
+            The images, in the reply's page order.
+
+        Raises:
+            ProviderError: The reply was malformed.
+        """
         words = [word.casefold() for word in categories]
         with guard_parsing(self.source):
             # No "query" key means no match. Search pages come in any order.
@@ -146,7 +178,8 @@ class MediaWikiAdapter:
                 names = [c["title"].casefold() for c in page.get("categories", [])]
                 if not page.get("original"):
                     continue
-                if not any(word in name for word in words for name in names):
+                found = any(word in name for word in words for name in names)
+                if found != has_category:
                     continue
                 photos.append(
                     Photo(

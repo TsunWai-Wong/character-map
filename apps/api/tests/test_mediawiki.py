@@ -114,16 +114,29 @@ def test_fetch_page_missing() -> None:
     assert _make_adapter(fake).fetch_page("en", "Nope") is None
 
 
-def test_fetch_photo_reads_image() -> None:
-    """A character page's original image is returned."""
-    fake = _FakeHttp({"query": {"pages": [_make_page("Jimmy McGill")]}})
-    photo = _make_adapter(fake).fetch_photo("breakingbad", "Saul Goodman", ["char"])
-    assert photo is not None
-    assert photo.name == "Jimmy McGill"
-    assert photo.image_url == "https://img.test/Jimmy McGill.jpg"
-    assert photo.url == "https://wiki.test/wiki/Jimmy McGill"
+def test_fetch_photos_reads_all_titles_at_once() -> None:
+    """Photos come back by the asked title, through renames and redirects."""
+    reply = {
+        "normalized": [{"from": "saul", "to": "Saul"}],
+        "redirects": [{"from": "Saul", "to": "Jimmy McGill"}],
+        "pages": [
+            _make_page("Jimmy McGill"),
+            # An exact page counts without a character category.
+            {**_make_page("Neo"), "categories": [{"title": "Category:Deceased"}]},
+            {**_make_page("Cobb"), "categories": [{"title": "Disambiguations"}]},
+            {"title": "Nope", "missing": True},
+        ],
+    }
+    fake = _FakeHttp({"query": reply})
+    photos = _make_adapter(fake).fetch_photos(
+        "wiki", ["saul", "Neo", "Cobb", "Nope"], ["disambig"]
+    )
+    assert {title: photo.name for title, photo in photos.items()} == {
+        "saul": "Jimmy McGill",
+        "Neo": "Neo",
+    }
     [(_, params)] = fake.calls
-    assert params["titles"] == "Saul Goodman"
+    assert params["titles"] == "saul|Neo|Cobb|Nope"
     assert params["redirects"] == 1
 
 

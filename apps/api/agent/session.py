@@ -21,7 +21,7 @@ class SessionClosed(Exception):
 class Session:
     """One conversation.
 
-    `user_id` None means nobody owns it.
+    `user_id` None means nobody owns it. `title` None means it has no name yet.
     """
 
     id: str
@@ -29,6 +29,7 @@ class Session:
     event_store: EventStore = field(default_factory=EventStore)
     created_at: float = field(default_factory=time.time)
     status: str = ACTIVE
+    title: str | None = None
 
     @classmethod
     def begin_session(cls, user_id: str | None = None) -> Session:
@@ -82,6 +83,7 @@ class Session:
             "user_id": self.user_id,
             "created_at": self.created_at,
             "status": self.status,
+            "title": self.title,
             "event_store": self.event_store.to_dict(),
         }
 

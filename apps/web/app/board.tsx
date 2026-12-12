@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useEffect, useState, type RefObject } from "react"
 import {
   addEdge,
   ConnectionMode,
@@ -15,37 +15,37 @@ import {
 } from "@xyflow/react"
 import "@xyflow/react/dist/style.css"
 
-import type { GraphEdge, GraphNode } from "@workspace/shared/types"
 import { cn } from "@workspace/ui/lib/utils"
 
 import "./board.css"
+import { recordEdit } from "./board-history"
 import { CharacterNode } from "./character-node"
 import { DotGrid } from "./dot-grid"
+import { readGraph } from "./graph-state"
 import { HoveredEdgeContext } from "./hovered-edge-context"
 import { GRIP_RADIUS } from "./edge-grip"
 import { LabeledEdge } from "./labeled-edge"
 import { Toolbar } from "./toolbar"
-import type { CharacterNodeType, Tool } from "./types"
-import { FIT_VIEW_OPTIONS, ZoomBar } from "./zoom-bar"
+import type { BoardHistory, CharacterNodeType, Tool } from "./types"
+import { ZoomBar } from "./zoom-bar"
 
 const NODE_TYPES = { character: CharacterNode }
 const EDGE_TYPES = { labeled: LabeledEdge }
 
-function Board({
-  initialNodes,
-  initialEdges,
-}: {
-  initialNodes: GraphNode[]
-  initialEdges: GraphEdge[]
-}) {
-  const [nodes, setNodes, onNodesChange] =
-    useNodesState<CharacterNodeType>(initialNodes)
-  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(initialEdges)
+function Board({ historyRef }: { historyRef: RefObject<BoardHistory> }) {
+  const [nodes, setNodes, onNodesChange] = useNodesState<CharacterNodeType>([])
+  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([])
   const [tool, setTool] = useState<Tool | null>(null)
   const [edgeSource, setEdgeSource] = useState<string | null>(null)
   const [hoveredEdge, setHoveredEdge] = useState<Edge | null>(null)
   const { screenToFlowPosition } = useReactFlow()
   const connecting = useConnection((connection) => connection.inProgress)
+
+  // Every edit, by the user or the agent, ends up in these two lists.
+  useEffect(
+    () => recordEdit(historyRef.current, readGraph(nodes, edges)),
+    [historyRef, nodes, edges]
+  )
 
   function resetTool() {
     setTool(null)
@@ -128,8 +128,6 @@ function Board({
         panOnScroll
         minZoom={0.1}
         maxZoom={4}
-        fitView
-        fitViewOptions={FIT_VIEW_OPTIONS}
       >
         <DotGrid />
       </ReactFlow>

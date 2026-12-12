@@ -1,5 +1,6 @@
 """Provider-neutral types. Adapters translate these to and from vendor SDKs."""
 
+from collections.abc import Iterator
 from typing import TYPE_CHECKING, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -78,6 +79,15 @@ class ChatResponse(BaseModel):
     raw: object = Field(default=None, exclude=True, repr=False)
 
 
+class ChatChunk(BaseModel):
+    """A piece of a reply, or of the model's thoughts, as it streams."""
+
+    model_config = ConfigDict(frozen=True)
+
+    text: str
+    is_thought: bool = False
+
+
 class Provider(Protocol):
     """What LLMService needs from a model provider.
 
@@ -120,5 +130,20 @@ class Provider(Protocol):
 
         Raises:
             UnsupportedFile: An attachment cannot be sent.
+        """
+        ...
+
+    def stream_chat(
+        self,
+        messages: list[Message],
+        system: str | None = None,
+        tools: list[ToolSchema] | None = None,
+        text_format: type[BaseModel] | None = None,
+        model: str | None = None,
+    ) -> Iterator[ChatChunk | ChatResponse]:
+        """Send one turn and stream the reply. Takes what send_chat takes.
+
+        Yields:
+            Each chunk that has text, then the whole response.
         """
         ...

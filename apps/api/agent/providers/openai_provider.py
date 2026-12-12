@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import json
 import mimetypes
+from collections.abc import Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import urlparse
@@ -14,6 +15,7 @@ from pydantic import BaseModel
 from ..models import JsonObject
 from ..tool_registry import ToolSchema
 from .base import (
+    ChatChunk,
     ChatResponse,
     Message,
     ToolCall,
@@ -114,6 +116,20 @@ class OpenAIProvider:
             )
 
         return self._parse_response(response)
+
+    def stream_chat(
+        self,
+        messages: list[Message],
+        system: str | None = None,
+        tools: list[ToolSchema] | None = None,
+        text_format: type[BaseModel] | None = None,
+        model: str | None = None,
+    ) -> Iterator[ChatChunk | ChatResponse]:
+        """Send one turn and yield the reply as one chunk. See Provider.stream_chat."""
+        response = self.send_chat(messages, system, tools, text_format, model)
+        if response.text:
+            yield ChatChunk(text=response.text)
+        yield response
 
     def _build_messages(self, messages: list[Message]) -> list[JsonObject]:
         """Translate Messages into Chat Completions items."""

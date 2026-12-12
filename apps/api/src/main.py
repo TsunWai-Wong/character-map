@@ -19,6 +19,9 @@ from agent.prompts import PromptRegistry
 from agent.providers import AllModelsFailed
 from agent.session import Session
 from agent.tool_registry import ToolRegistry
+from gen_ui.blocks import BlockAnswer, read_text
+from gen_ui.graph import GraphState
+from gen_ui.stream import UiStream
 from src.config import Settings
 from src.services import build_services
 from src.tools import register_all
@@ -57,6 +60,8 @@ def build_agent(settings: Settings) -> Agent:
         llm,
         prompts.get_prompt("character_graph"),
         middleware=middleware,
+        answer_format=BlockAnswer,
+        read_answer=read_text,
     )
 
 
@@ -88,13 +93,16 @@ def main() -> None:
     settings = Settings()
     setup_tracing(settings)
     agent = build_agent(settings)
+    state = Session.begin_session().begin_run(question)
+    state.shared_state = graph = GraphState()
+    stream = UiStream(lambda event: None, agent, state, graph)
     try:
-        answer = agent.run_loop(question, session=Session.begin_session())
+        answer = agent.run_loop(question, state=state, emit=stream.send_event)
     except RunPaused as paused:
         answer = _resume_run(agent, paused)
     except AllModelsFailed as error:
         sys.exit(f"No model answered. {error}")
-    print(answer)
+    print(answer, graph, sep="\n\n")
 
 
 if __name__ == "__main__":

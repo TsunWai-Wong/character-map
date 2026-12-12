@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import json
 import mimetypes
+from collections.abc import Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import urlparse
@@ -14,6 +15,7 @@ from pydantic import BaseModel
 from ..models import JsonObject, StructuredResponse
 from ..tool_registry import ToolSchema
 from .base import (
+    ChatChunk,
     ChatResponse,
     Message,
     ToolCall,
@@ -63,6 +65,7 @@ class GeminiProvider:
             else None,
         )
         self.default_model = model or settings.gemini_model
+        self._thinking_level = settings.gemini_thinking_level
 
     def send_chat(
         self,
@@ -73,6 +76,63 @@ class GeminiProvider:
         model: str | None = None,
     ) -> ChatResponse:
         """Send one turn. See Provider.send_chat."""
+        from google.genai import types
+
+        config = self._build_config(system, tools, text_format)
+        response = self.client.models.generate_content(
+            model=model or self.default_model,
+            # The SDK takes plain dicts, but types them as TypedDicts.
+            contents=self._build_contents(messages),  # type: ignore[arg-type]
+            config=types.GenerateContentConfig(**config) if config else None,
+        )
+        return self._parse_response(response)
+
+    def stream_chat(
+        self,
+        messages: list[Message],
+        system: str | None = None,
+        tools: list[ToolSchema] | None = None,
+        text_format: type[BaseModel] | None = None,
+        model: str | None = None,
+    ) -> Iterator[ChatChunk | ChatResponse]:
+        """Send one turn and stream the reply. See Provider.stream_chat."""
+        from google.genai import types
+
+        parts: list[types.Part] = []
+        usage = None
+        for chunk in self.client.models.generate_content_stream(
+            model=model or self.default_model,
+            # The SDK takes plain dicts, but types them as TypedDicts.
+            contents=self._build_contents(messages),  # type: ignore[arg-type]
+            config=types.GenerateContentConfig(
+                **self._build_config(system, tools, text_format),
+                thinking_config=types.ThinkingConfig(
+                    include_thoughts=True,
+                    thinking_level=types.ThinkingLevel(self._thinking_level),
+                ),
+            ),
+        ):
+            usage = chunk.usage_metadata or usage
+            content = chunk.candidates[0].content if chunk.candidates else None
+            for part in (content.parts if content else None) or []:
+                parts.append(part)
+                if part.text:
+                    yield ChatChunk(text=part.text, is_thought=bool(part.thought))
+
+        content = types.Content(parts=parts) if parts else None
+        yield self._parse_response(
+            types.GenerateContentResponse(
+                candidates=[types.Candidate(content=content)], usage_metadata=usage
+            )
+        )
+
+    def _build_config(
+        self,
+        system: str | None,
+        tools: list[ToolSchema] | None,
+        text_format: type[BaseModel] | None,
+    ) -> JsonObject:
+        """Build the config fields that send_chat and stream_chat share."""
         from google.genai import types
 
         config: JsonObject = {}
@@ -88,15 +148,8 @@ class GeminiProvider:
             ]
         if text_format is not None:
             config["response_mime_type"] = "application/json"
-            config["response_schema"] = text_format
-
-        response = self.client.models.generate_content(
-            model=model or self.default_model,
-            # The SDK takes plain dicts, but types them as TypedDicts.
-            contents=self._build_contents(messages),  # type: ignore[arg-type]
-            config=types.GenerateContentConfig(**config) if config else None,
-        )
-        return self._parse_response(response)
+            config["response_json_schema"] = text_format.model_json_schema()
+        return config
 
     def generate_response[T: BaseModel](
         self,
@@ -244,7 +297,7 @@ class GeminiProvider:
             raise ValueError("Gemini returned no content")
         parts = content.parts or []
 
-        texts = [p.text for p in parts if p.text]
+        texts = [p.text for p in parts if p.text and not p.thought]
         tool_calls = [
             ToolCall(
                 id=p.function_call.id

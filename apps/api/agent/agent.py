@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from openinference.semconv.trace import SpanAttributes
 from opentelemetry import context as otel_context
+from pydantic import BaseModel
 
 from .answer import Answer, parse_answer
 from .context import ContextAssembler
@@ -30,7 +33,7 @@ from .middleware import (
     Stop,
 )
 from .monitoring import get_tracer
-from .providers import ChatResponse, Message, ToolCall, ToolResult
+from .providers import ChatChunk, ChatResponse, Message, ToolCall, ToolResult
 from .skills import SkillRegistry
 from .tool_registry import ToolRegistry, ToolSchema
 
@@ -42,6 +45,19 @@ if TYPE_CHECKING:
     from .session import Session
 
 tracer = get_tracer(__name__)
+
+
+@dataclass(frozen=True)
+class ModelCallStarted:
+    """The loop is about to call the model. The call ends with a ChatResponse."""
+
+
+RunEvent = ModelCallStarted | ChatChunk | ChatResponse | ToolCall | ToolResult
+Emit = Callable[[RunEvent], None]
+
+
+def _drop_event(event: RunEvent) -> None:
+    """Discard an event, for runs nobody watches."""
 
 
 class AgentLoopError(Exception):
@@ -93,6 +109,8 @@ class Agent:
         skills: SkillRegistry | None = None,
         middleware: MiddlewareRegistry | None = None,
         answer_as_claims: bool = False,
+        answer_format: type[BaseModel] | None = None,
+        read_answer: Callable[[str], str] | None = None,
     ) -> None:
         """Set up the agent.
 
@@ -105,6 +123,9 @@ class Agent:
             middleware: The guardrail stack.
             answer_as_claims: Make the model answer as claims with sources,
                 and return their joined text.
+            answer_format: The JSON the model must answer in. None is free text.
+            read_answer: Returns the text in that JSON. The history keeps only
+                the text.
         """
         self.tools = tools
         self.llm = llm
@@ -113,6 +134,8 @@ class Agent:
         self.middleware = middleware or MiddlewareRegistry()
         self.max_steps = settings.agent_max_steps
         self.answer_as_claims = answer_as_claims
+        self.answer_format = answer_format
+        self.read_answer = read_answer
 
     def run_loop(
         self,
@@ -123,6 +146,7 @@ class Agent:
         max_steps: int | None = None,
         files: list[str] | None = None,
         pending: ChatResponse | None = None,
+        emit: Emit = _drop_event,
     ) -> str:
         """Run until the model gives a final text answer.
 
@@ -133,6 +157,7 @@ class Agent:
             max_steps: Step limit for this run, instead of the configured one.
             files: Attachments for the question.
             pending: A model reply whose tools still need to run.
+            emit: Receives the run's events as they happen.
 
         Returns:
             The answer.
@@ -153,7 +178,9 @@ class Agent:
             # Never the attachments: base64 on a span is huge.
             span.set_input(question or state.task)
             try:
-                return self._drive_loop(state, question, steps, span, files, pending)
+                return self._drive_loop(
+                    state, question, steps, span, files, pending, emit
+                )
             except _Halted as halted:
                 return self._finish_run(span, state, halted.reason)
 
@@ -163,6 +190,7 @@ class Agent:
         approved: bool,
         note: str = "",
         max_steps: int | None = None,
+        emit: Emit = _drop_event,
     ) -> str:
         """Answer a pause and continue the run.
 
@@ -171,6 +199,7 @@ class Agent:
             approved: Whether the person approved.
             note: The person's note.
             max_steps: Step limit for this run, instead of the configured one.
+            emit: Receives the run's events as they happen.
 
         Returns:
             The answer.
@@ -186,7 +215,7 @@ class Agent:
             "on_resume", state, HumanDecision(approved, paused.key, note)
         )
         return self.run_loop(
-            None, state=state, max_steps=max_steps, pending=paused.pending
+            None, state=state, max_steps=max_steps, pending=paused.pending, emit=emit
         )
 
     def _drive_loop(
@@ -197,6 +226,7 @@ class Agent:
         span: OpenInferenceSpan,
         files: list[str] | None,
         pending: ChatResponse | None,
+        emit: Emit,
     ) -> str:
         """Fire the seams in order. Only this method names the run's seams."""
         if question is not None:
@@ -219,11 +249,11 @@ class Agent:
                 if last_step:
                     state.append_event("before_model", "last_step")
                 response = self._call_model(
-                    state, None if last_step else tool_schemas, span
+                    state, None if last_step else tool_schemas, span, emit
                 )
 
             if response.tool_calls:
-                self._run_tools(state, response)
+                self._run_tools(state, response, emit)
                 continue
 
             answer = response.text or ""
@@ -232,7 +262,9 @@ class Agent:
             if self._apply_gate("on_model_stop", state, answer):
                 continue
 
-            return self._finish_run(span, state, self._read_answer(state, answer))
+            if self.answer_as_claims:
+                answer = self._read_claims(state, answer)
+            return self._finish_run(span, state, answer)
 
         raise AgentLoopError(f"Agent did not complete within {max_steps} steps")
 
@@ -268,6 +300,7 @@ class Agent:
         state: RunState,
         tool_schemas: list[ToolSchema] | None,
         span: OpenInferenceSpan,
+        emit: Emit,
     ) -> ChatResponse:
         """Make one model call and record its token cost.
 
@@ -275,20 +308,31 @@ class Agent:
             state: The current run.
             tool_schemas: Tools the model may call. None offers no tools.
             span: The run's span.
+            emit: Receives the reply as it streams, then the whole response.
 
         Returns:
             The model's reply.
         """
+        emit(ModelCallStarted())
+
+        def send_chunk(chunk: ChatChunk) -> None:
+            """Report a chunk. Claims are JSON, so their text waits for the end."""
+            if chunk.is_thought or not self.answer_as_claims:
+                emit(chunk)
+
         # Rebuilt each call so a loaded skill or new summary applies at once.
-        response = self.llm.send_chat(
+        response = self.llm.stream_chat(
             messages=self.context.build_messages(state),
+            on_chunk=send_chunk,
             system=self.context.build_system_prompt(
+                state,
                 skills=self.skills.get_menu() if self.skills else None,
                 skill_docs=self.skills.get_active_docs() if self.skills else None,
             ),
             tools=tool_schemas,
-            text_format=Answer if self.answer_as_claims else None,
+            text_format=Answer if self.answer_as_claims else self.answer_format,
         )
+        emit(response)
 
         usage = response.usage
         state.append_event(
@@ -305,10 +349,14 @@ class Agent:
         span.set_attribute(SpanAttributes.LLM_TOKEN_COUNT_PROMPT, prompt)
         span.set_attribute(SpanAttributes.LLM_TOKEN_COUNT_COMPLETION, completion)
         span.set_attribute(SpanAttributes.LLM_TOKEN_COUNT_TOTAL, prompt + completion)
+        if self.read_answer and response.text:
+            text = self.read_answer(response.text)
+            response = response.model_copy(update={"text": text})
         return response
 
-    def _read_answer(self, state: RunState, answer: str) -> str:
-        """Return the text the user sees.
+    @staticmethod
+    def _read_claims(state: RunState, answer: str) -> str:
+        """Return the text of an answer made of claims.
 
         Args:
             state: The current run.
@@ -317,15 +365,13 @@ class Agent:
         Returns:
             The claims' joined text, or the message as is when it is not claims.
         """
-        if not self.answer_as_claims:
-            return answer
         parsed = parse_answer(answer)
         if parsed is None:
             state.append_event("run", "answer_unparsed", text=answer)
             return answer
         return parsed.join_text()
 
-    def _run_tools(self, state: RunState, response: ChatResponse) -> None:
+    def _run_tools(self, state: RunState, response: ChatResponse, emit: Emit) -> None:
         """Consult on a whole batch of tool calls, then run it.
 
         Consulting comes first because a pause halfway would leave calls
@@ -334,6 +380,7 @@ class Agent:
         Args:
             state: The current run.
             response: The model reply with the tool calls.
+            emit: Receives each call and its result.
 
         Raises:
             RunPaused: A middleware wants a human.
@@ -356,6 +403,8 @@ class Agent:
                 tool_calls=response.tool_calls,
             ),
         )
+        for call in response.tool_calls:
+            emit(call)
         # Claimed before running, so each tool span can show its ID.
         evidence_ids = [
             state.event_store.claim_evidence_id() for _ in response.tool_calls
@@ -379,6 +428,7 @@ class Agent:
                 call_id=call.id,
                 evidence_id=evidence_id,
             )
+            emit(result)
 
     def _execute_calls(
         self,

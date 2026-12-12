@@ -1,48 +1,662 @@
-"""Tests that the chat endpoint answers and keeps each conversation's session."""
+"""Tests that the server streams runs and keeps each chat's session."""
+
+import json
+from collections.abc import Callable, Iterator
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 
-from agent.agent import Agent
-from agent.providers import AllModelsFailed
-from agent.session import Session
+from agent.agent import Agent, Emit
+from agent.event_store import EventStore, RunState
+from agent.guardrails import StepBudget
+from agent.middleware import Stop
+from agent.models import StructuredResponse, Usage
+from agent.providers import (
+    AllModelsFailed,
+    ChatChunk,
+    ChatResponse,
+    GeminiProvider,
+    Message,
+    ToolCall,
+)
+from src.config import Settings
 from src.main import build_agent
-from src.server import create_app
-from tests.fakes import make_settings
+from src.server import ChatTitle, create_app
+from src.services.characters import CharacterService
+from tests.fakes import make_settings, script_model, write_answer
 
 
-def test_chat_reuses_session(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A reply carries a session id, and sending it back continues that session."""
-    seen: list[str] = []
+@pytest.fixture(autouse=True)
+def photo_calls(monkeypatch: pytest.MonkeyPatch) -> list[tuple[object, ...]]:
+    """Find a photo of everyone but Hank, and return what was asked for."""
+    calls: list[tuple[object, ...]] = []
 
-    def run_loop(self: Agent, question: str, *, session: Session) -> str:
-        seen.append(session.id)
-        return f"answer to {question}"
+    def find_photos(
+        self: CharacterService, title: str, kind: str, names: list[str], wiki: str
+    ) -> dict[str, str]:
+        calls.append((title, kind, names, wiki))
+        return {name: f"{name}.png" for name in names if name != "Hank"}
+
+    monkeypatch.setattr(CharacterService, "find_photos", find_photos)
+    return calls
+
+
+@pytest.fixture(autouse=True)
+def title_calls(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Fail every title call, and return the prompts they were sent."""
+    prompts: list[str] = []
+
+    def generate_response(
+        self: GeminiProvider, system: str, prompt: str, *args: object, **kwargs: object
+    ) -> StructuredResponse[ChatTitle]:
+        prompts.append(prompt)
+        raise ValueError("no title")
+
+    monkeypatch.setattr(GeminiProvider, "generate_response", generate_response)
+    return prompts
+
+
+def _make_client(settings: Settings) -> TestClient:
+    """Serve the agent built from the settings."""
+    return TestClient(create_app(build_agent(settings), settings))
+
+
+def _serve_scripted_agent(
+    monkeypatch: pytest.MonkeyPatch,
+    reply: Callable[[list[Message]], ChatResponse],
+    **overrides: Any,
+) -> TestClient:
+    """Serve an agent whose model answers with reply, and a stand-in find_plot."""
+
+    def find_plot(title: str, kind: str) -> str:
+        """Stand in for the real tool.
+
+        Args:
+            title: The title.
+            kind: movie or series.
+        """
+        return f"plot of {title}"
+
+    script_model(monkeypatch, reply)
+    settings = make_settings(
+        gemini_api_key="test-key",
+        llm_chain=[{"provider": "gemini", "model": "gemini-test"}],
+        **overrides,
+    )
+    agent = build_agent(settings)
+    agent.tools.register_tool("find_plot", find_plot)
+    return TestClient(create_app(agent, settings))
+
+
+def _run_input() -> dict[str, Any]:
+    """Return the input of a run on one chat with one user message."""
+    return {
+        "threadId": "chat-1",
+        "runId": "run-1",
+        "messages": [{"id": "m1", "role": "user", "content": "Who is in Dark?"}],
+    }
+
+
+def _stream_run(client: TestClient, **extra: Any) -> list[dict[str, Any]]:
+    """Run the agent once, with any extra input, and return the streamed events."""
+    body = client.post("/agent", json={**_run_input(), **extra}).text
+    return [
+        json.loads(line.removeprefix("data: "))
+        for line in body.splitlines()
+        if line.startswith("data: ")
+    ]
+
+
+def test_agent_keeps_one_session_per_thread(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Runs on the same thread share its session; another thread gets its own."""
+    seen: list[EventStore] = []
+
+    def run_loop(self: Agent, question: str, *, state: RunState, emit: Emit) -> str:
+        seen.append(state.event_store)
+        return "done"
 
     monkeypatch.setattr(Agent, "run_loop", run_loop)
-    client = TestClient(create_app(build_agent(make_settings())))
+    client = _make_client(make_settings())
 
-    first = client.post("/chat", json={"message": "Who is in Dark?"}).json()
-    second = client.post(
-        "/chat", json={"message": "And Jonas?", "session_id": first["session_id"]}
-    ).json()
+    client.post("/agent", json=_run_input())
+    client.post("/agent", json=_run_input())
+    client.post("/agent", json={**_run_input(), "threadId": "chat-2"})
 
-    assert first["reply"] == "answer to Who is in Dark?"
-    assert second["session_id"] == first["session_id"]
-    assert seen == [first["session_id"], first["session_id"]]
+    assert seen[0] is seen[1]
+    assert seen[2] is not seen[0]
 
 
-def test_chat_returns_503_when_no_model_answers(
+def test_agent_streams_run_in_order(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A run with one tool call streams each step, the call, the answer and usage."""
+    arguments = {"title": "Dark", "kind": "series"}
+    replies = [
+        ChatResponse(
+            tool_calls=[ToolCall(id="call-1", name="find_plot", arguments=arguments)],
+            usage=Usage(input_tokens=10, output_tokens=2, total_tokens=12),
+        ),
+        ChatResponse(
+            text="Jonas and Martha.",
+            # 10 of these tokens are thinking.
+            usage=Usage(input_tokens=30, output_tokens=5, total_tokens=45),
+        ),
+    ]
+    client = _serve_scripted_agent(
+        monkeypatch, lambda messages: replies.pop(0), llm_token_budget=1000
+    )
+
+    events = _stream_run(client)
+
+    assert [event["type"] for event in events] == [
+        "RUN_STARTED",
+        "STEP_STARTED",
+        "STEP_FINISHED",
+        "CUSTOM",
+        "TOOL_CALL_START",
+        "TOOL_CALL_ARGS",
+        "TOOL_CALL_END",
+        "TOOL_CALL_RESULT",
+        "STEP_STARTED",
+        "TEXT_MESSAGE_START",
+        "TEXT_MESSAGE_CONTENT",
+        "TEXT_MESSAGE_END",
+        "STEP_FINISHED",
+        "CUSTOM",
+        "RUN_FINISHED",
+    ]
+    assert events[0]["threadId"] == "chat-1"
+    assert events[4]["toolCallName"] == "find_plot"
+    assert json.loads(events[5]["delta"]) == arguments
+    assert events[7]["toolCallId"] == "call-1"
+    assert "plot of Dark" in events[7]["content"]
+    assert events[10]["delta"] == "Jonas and Martha."
+    # Each call's own input and output, without thinking.
+    assert [events[3]["value"], events[13]["value"]] == [
+        {"used": 12, "window": 1000},
+        {"used": 35, "window": 1000},
+    ]
+    assert events[-1]["usage"] == [
+        {"inputTokens": 40, "outputTokens": 7, "totalTokens": 57}
+    ]
+
+
+def test_agent_streams_thoughts_then_text(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Thoughts and reply text stream as two messages, each closed in turn."""
+
+    def stream_chat(
+        self: GeminiProvider, *args: object, **kwargs: object
+    ) -> Iterator[ChatChunk | ChatResponse]:
+        yield ChatChunk(text="**Listing", is_thought=True)
+        yield ChatChunk(text=" characters**", is_thought=True)
+        start, end = write_answer("Jonas and Martha.").split("and")
+        yield ChatChunk(text=start)
+        yield ChatChunk(text="and" + end)
+        yield ChatResponse(text=f"{start}and{end}")
+
+    client = _serve_scripted_agent(monkeypatch, lambda messages: ChatResponse())
+    monkeypatch.setattr(GeminiProvider, "stream_chat", stream_chat)
+
+    events = _stream_run(client)
+
+    assert [event["type"] for event in events] == [
+        "RUN_STARTED",
+        "STEP_STARTED",
+        "REASONING_START",
+        "REASONING_MESSAGE_START",
+        "REASONING_MESSAGE_CONTENT",
+        "REASONING_MESSAGE_CONTENT",
+        "REASONING_MESSAGE_END",
+        "REASONING_END",
+        "TEXT_MESSAGE_START",
+        "TEXT_MESSAGE_CONTENT",
+        "TEXT_MESSAGE_CONTENT",
+        "TEXT_MESSAGE_END",
+        "STEP_FINISHED",
+        "RUN_FINISHED",
+    ]
+    assert [event["delta"] for event in events if "delta" in event] == [
+        "**Listing",
+        " characters**",
+        "Jonas ",
+        "and Martha.",
+    ]
+
+
+def test_agent_streams_blocks_as_one_message(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Text streams out of JSON cut anywhere, and the session keeps only the text."""
+    # Cut inside a key, a type, a text, the next block's type and its text.
+    pieces = [
+        '{"blo',
+        'cks": [{"type": "mess',
+        'age", "text": "Jonas',
+        ' and Martha."}, {"type": "mess',
+        'age", "text": "Any',
+        'one else?"}]}',
+    ]
+    seen: list[list[Message]] = []
+
+    def stream_chat(
+        self: GeminiProvider, *, messages: list[Message], **kwargs: object
+    ) -> Iterator[ChatChunk | ChatResponse]:
+        seen.append(messages)
+        yield from (ChatChunk(text=piece) for piece in pieces)
+        yield ChatResponse(text="".join(pieces))
+
+    client = _serve_scripted_agent(monkeypatch, lambda messages: ChatResponse())
+    monkeypatch.setattr(GeminiProvider, "stream_chat", stream_chat)
+
+    events = _stream_run(client)
+    _stream_run(client)
+
+    assert [event["type"] for event in events] == [
+        "RUN_STARTED",
+        "STEP_STARTED",
+        "TEXT_MESSAGE_START",
+        "TEXT_MESSAGE_CONTENT",
+        "TEXT_MESSAGE_CONTENT",
+        "TEXT_MESSAGE_CONTENT",
+        "TEXT_MESSAGE_CONTENT",
+        "TEXT_MESSAGE_END",
+        "STEP_FINISHED",
+        "RUN_FINISHED",
+    ]
+    assert [event["delta"] for event in events if "delta" in event] == [
+        "Jonas",
+        " and Martha.",
+        "\n\nAny",
+        "one else?",
+    ]
+    # The second run reads the first one's answer from the session.
+    assert seen[1][1].text == "Jonas and Martha.\n\nAnyone else?"
+
+
+def test_model_sees_graph_on_every_call(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The prompt ends with the panel's graph, then with what the run added."""
+    jesse = write_answer({"type": "add_character", "name": "Jesse"})
+    arguments = {"title": "Dark", "kind": "series"}
+    find_plot = ToolCall(id="call-1", name="find_plot", arguments=arguments)
+    replies = [ChatResponse(text=jesse, tool_calls=[find_plot]), ChatResponse()]
+    prompts: list[str] = []
+
+    def stream_chat(
+        self: GeminiProvider, *, system: str, **kwargs: object
+    ) -> Iterator[ChatChunk | ChatResponse]:
+        prompts.append(system)
+        reply = replies.pop(0)
+        if reply.text:
+            yield ChatChunk(text=reply.text)
+        yield reply
+
+    client = _serve_scripted_agent(monkeypatch, lambda messages: ChatResponse())
+    monkeypatch.setattr(GeminiProvider, "stream_chat", stream_chat)
+    graph = {"characters": {"w1": {"name": "Walter", "role": "cook"}}}
+
+    client.post("/agent", json={**_run_input(), "state": graph})
+
+    assert "- w1: Walter (cook)" in prompts[0]
+    assert "Jesse" not in prompts[0]
+    assert "Jesse (no role)" in prompts[1]
+
+
+def _serve_answers(
+    monkeypatch: pytest.MonkeyPatch, replies: list[ChatResponse]
+) -> TestClient:
+    """Serve an agent whose model gives these replies, with their JSON as it is."""
+
+    def stream_chat(
+        self: GeminiProvider, *args: object, **kwargs: object
+    ) -> Iterator[ChatChunk | ChatResponse]:
+        reply = replies.pop(0)
+        if reply.text:
+            yield ChatChunk(text=reply.text)
+        yield reply
+
+    client = _serve_scripted_agent(monkeypatch, lambda messages: ChatResponse())
+    monkeypatch.setattr(GeminiProvider, "stream_chat", stream_chat)
+    return client
+
+
+def _add(*names: str) -> ChatResponse:
+    """Return a reply that adds characters."""
+    blocks = [{"type": "add_character", "name": name} for name in names]
+    return ChatResponse(text=write_answer("Done.", *blocks))
+
+
+def _record_prompts(monkeypatch: pytest.MonkeyPatch, *answers: str) -> list[list[str]]:
+    """Make the model give these answers, and return the messages of each call."""
+    prompts: list[list[str]] = []
+    replies = list(answers)
+
+    def stream_chat(
+        self: GeminiProvider, *, messages: list[Message], **kwargs: object
+    ) -> Iterator[ChatChunk | ChatResponse]:
+        prompts.append([message.text for message in messages])
+        yield ChatChunk(text=replies[0])
+        yield ChatResponse(text=replies.pop(0))
+
+    monkeypatch.setattr(GeminiProvider, "stream_chat", stream_chat)
+    return prompts
+
+
+def test_note_tells_what_the_graph_does_not_show(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A chain with no working model is a 503, not a crash."""
+    """The note has the context, the edits, and what failed in the last answer."""
+    client = _serve_scripted_agent(monkeypatch, lambda messages: ChatResponse())
+    failed = {"type": "remove_character", "id": "gus"}
+    prompts = _record_prompts(
+        monkeypatch,
+        write_answer("Done.", failed),
+        write_answer("Ok."),
+        write_answer("Ok."),
+    )
+    removal = {"by": "user", "changes": [{"id": "h1", "before": {"name": "Hank"}}]}
+    selected = {"description": "Selected on the board", "value": "w1"}
 
-    def run_loop(self: Agent, question: str, *, session: Session) -> str:
+    _stream_run(client, forwardedProps={"edits": [removal]})
+    _stream_run(client, context=[selected])
+    _stream_run(client)
+
+    question = "Who is in Dark?"
+    edits = (
+        "[Board update]\n"
+        "Edits since the last message, oldest first:\n"
+        "- The user removed Hank (no role)"
+    )
+    assert prompts[0] == [edits, question]
+    assert prompts[1][-2:] == [
+        "[Board update]\n"
+        "Selected on the board: w1\n"
+        "Changes you tried to make in your last answer, but that failed:\n"
+        f"- {failed}: No character 'gus' in the graph.",
+        question,
+    ]
+    # With nothing to tell, there is no note.
+    assert prompts[2][-2:] == ["Ok.", question]
+
+
+HANK_AND_WALTER = {
+    "characters": {"w1": {"name": "Walter"}, "h1": {"name": "Hank"}},
+    "relations": {"r1": {"source": "h1", "target": "w1", "label": "chases"}},
+}
+
+
+def _ask_to_remove_hank(
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[TestClient, list[list[str]], dict[str, Any]]:
+    """Run until the app asks about Hank.
+
+    Returns:
+        The client, the messages of each model call, and the interrupt.
+    """
+    client = _serve_scripted_agent(monkeypatch, lambda messages: ChatResponse())
+    remove_hank = {"type": "remove_character", "id": "h1"}
+    prompts = _record_prompts(
+        monkeypatch, write_answer("Remove Hank?", remove_hank), write_answer("Ok.")
+    )
+    events = _stream_run(client, state=HANK_AND_WALTER)
+    assert "STATE_DELTA" not in [event["type"] for event in events]
+    assert events[-1]["outcome"]["type"] == "interrupt"
+    [interrupt] = events[-1]["outcome"]["interrupts"]
+    return client, prompts, interrupt
+
+
+def test_approved_removal_needs_no_model_call(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A yes removes the character and its relations."""
+    client, prompts, interrupt = _ask_to_remove_hank(monkeypatch)
+    assert interrupt["metadata"] == {"names": ["Hank"]}
+    answer = {"interruptId": interrupt["id"], "status": "resolved", "payload": True}
+
+    events = _stream_run(client, state=HANK_AND_WALTER, resume=[answer])
+
+    assert [event["type"] for event in events] == [
+        "RUN_STARTED",
+        "STATE_DELTA",
+        "RUN_FINISHED",
+    ]
+    assert events[1]["delta"] == [
+        {"op": "remove", "path": "/relations/r1"},
+        {"op": "remove", "path": "/characters/h1"},
+    ]
+    assert len(prompts) == 1
+
+
+@pytest.mark.parametrize(
+    ("answer", "model_calls"),
+    [({"status": "resolved", "payload": False}, 1), ({"status": "cancelled"}, 2)],
+)
+def test_denied_removal_changes_nothing(
+    monkeypatch: pytest.MonkeyPatch, answer: dict[str, Any], model_calls: int
+) -> None:
+    """A no and a new message both keep the character. Only the message is answered."""
+    client, prompts, interrupt = _ask_to_remove_hank(monkeypatch)
+    resume = [{"interruptId": interrupt["id"], **answer}]
+
+    events = _stream_run(client, state=HANK_AND_WALTER, resume=resume)
+
+    assert "STATE_DELTA" not in [event["type"] for event in events]
+    assert events[-1]["type"] == "RUN_FINISHED"
+    assert "outcome" not in events[-1]
+    assert len(prompts) == model_calls
+
+    if model_calls == 1:
+        _stream_run(client, state=HANK_AND_WALTER)
+    assert "'id': 'h1'}: A human declined this." in prompts[1][-2]
+
+
+@pytest.mark.parametrize(
+    ("answer", "changes"),
+    [
+        (
+            {"status": "resolved", "payload": True},
+            ["remove /characters/h1", "add /characters/hank", "add /characters/jonas"],
+        ),
+        ({"status": "resolved", "payload": False}, ["add /characters/jonas"]),
+        ({"status": "cancelled"}, []),
+    ],
+)
+def test_blocks_after_a_removal_wait_for_the_answer(
+    monkeypatch: pytest.MonkeyPatch, answer: dict[str, Any], changes: list[str]
+) -> None:
+    """A yes replaces the cards, a no only adds, and a new message drops it all."""
+    arguments = {"title": "Dark", "kind": "series"}
+    find_plot = ToolCall(id="call-1", name="find_plot", arguments=arguments)
+    remove_hank = {"type": "remove_character", "id": "h1"}
+    adds = [{"type": "add_character", "name": name} for name in ("Hank", "Jonas")]
+    replies = [
+        ChatResponse(tool_calls=[find_plot]),
+        ChatResponse(text=write_answer("Remove Hank?", remove_hank, *adds)),
+        ChatResponse(text=write_answer("Ok.")),
+    ]
+    client = _serve_answers(monkeypatch, replies)
+    state = {"characters": {"h1": {"name": "Hank"}}}
+
+    asked = _stream_run(client, state=state)
+    [interrupt] = asked[-1]["outcome"]["interrupts"]
+    resume = [{"interruptId": interrupt["id"], **answer}]
+    events = _stream_run(client, state=state, resume=resume)
+
+    assert "STATE_DELTA" not in [event["type"] for event in asked]
+    assert interrupt["metadata"] == {"names": ["Hank"]}
+    sent = [
+        change
+        for event in events
+        if event["type"] == "STATE_DELTA"
+        for change in event["delta"]
+    ]
+    photos = [change["value"] for change in sent if change["path"].endswith("/image")]
+    assert photos == (["Jonas.png"] if changes else [])
+    assert [
+        f"{change['op']} {change['path'].split('-')[0]}"
+        for change in sent
+        if not change["path"].endswith("/image")
+    ] == changes
+
+
+def test_answer_to_a_lost_question_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    """After a restart, a yes must not look as if it worked."""
+    client = _serve_scripted_agent(monkeypatch, lambda messages: ChatResponse())
+    answer = {"interruptId": "gone", "status": "resolved", "payload": True}
+
+    assert _stream_run(client, resume=[answer])[-1]["type"] == "RUN_ERROR"
+
+
+def test_added_characters_get_photos(
+    monkeypatch: pytest.MonkeyPatch, photo_calls: list[tuple[object, ...]]
+) -> None:
+    """Photos of the new characters follow the reply, as one change."""
+    arguments = {"title": "Dark", "kind": "series", "fandom_wiki": "dark"}
+    find_plot = ToolCall(id="call-1", name="find_plot", arguments=arguments)
+    replies = [
+        ChatResponse(tool_calls=[find_plot]),
+        _add("Jonas", "Hank"),
+        _add("Martha"),
+    ]
+    client = _serve_answers(monkeypatch, replies)
+
+    events = _stream_run(client)
+    _stream_run(client)
+
+    assert [event["type"] for event in events[-3:]] == [
+        "STEP_FINISHED",
+        "STATE_DELTA",
+        "RUN_FINISHED",
+    ]
+    [change] = events[-2]["delta"]
+    assert change["path"].startswith("/characters/jonas-")
+    assert change["path"].endswith("/image")
+    assert change["value"] == "Jonas.png"
+    # The second run reads no plot, so it uses the title from the first.
+    assert photo_calls == [
+        ("Dark", "series", ["Jonas", "Hank"], "dark"),
+        ("Dark", "series", ["Martha"], "dark"),
+    ]
+
+
+def test_no_photos_before_a_title_is_known(
+    monkeypatch: pytest.MonkeyPatch, photo_calls: list[tuple[object, ...]]
+) -> None:
+    """Without a plot to take the title from, the run just ends."""
+    client = _serve_answers(monkeypatch, [_add("Martha")])
+
+    assert _stream_run(client)[-1]["type"] == "RUN_FINISHED"
+    assert photo_calls == []
+
+
+def test_stopped_run_sends_its_reason(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A guardrail's answer never streams, but still reaches the chat."""
+    client = _serve_scripted_agent(monkeypatch, lambda messages: ChatResponse())
+    monkeypatch.setattr(StepBudget, "before_model", lambda self, state: Stop("No."))
+
+    events = _stream_run(client)
+
+    assert [event["delta"] for event in events if "delta" in event] == ["No."]
+    assert events[-1]["type"] == "RUN_FINISHED"
+
+
+def test_context_usage_drops_on_the_call_after_compaction(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The first model call after a summary reports the smaller context."""
+    replies = [
+        ChatResponse(text="Jonas, Martha " + "and many others, " * 30),
+        ChatResponse(
+            tool_calls=[
+                ToolCall(id="call-1", name="find_plot", arguments={"title": "Dark"})
+            ]
+        ),
+        ChatResponse(text="They talked about Dark."),
+        ChatResponse(text="Jonas and Martha."),
+    ]
+
+    def reply(messages: list[Message]) -> ChatResponse:
+        # One token per character the model was sent.
+        size = sum(len(message.text) for message in messages)
+        usage = Usage(input_tokens=size, output_tokens=0, total_tokens=size)
+        return replies.pop(0).model_copy(update={"usage": usage})
+
+    client = _serve_scripted_agent(
+        monkeypatch, reply, llm_token_budget=200, context_keep_last_runs=1
+    )
+
+    _stream_run(client)
+    events = _stream_run(client)
+
+    used = [event["value"]["used"] for event in events if event["type"] == "CUSTOM"]
+    assert replies == []
+    assert used[1] < used[0]
+
+
+def test_first_run_names_chat(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The first run sends a title, cut to the limit, before the run ends."""
+
+    def generate_response(
+        self: GeminiProvider, *args: object, **kwargs: object
+    ) -> StructuredResponse[ChatTitle]:
+        return StructuredResponse(
+            output=ChatTitle(title="Dark main characters"), model="test", usage=None
+        )
+
+    client = _serve_scripted_agent(
+        monkeypatch, lambda messages: ChatResponse(text="done"), chat_title_max_chars=9
+    )
+    monkeypatch.setattr(GeminiProvider, "generate_response", generate_response)
+
+    first, second = _stream_run(client), _stream_run(client)
+
+    titles = [event["value"] for event in first if event["type"] == "CUSTOM"]
+    assert titles == ["Dark main"]
+    assert first[-1]["type"] == "RUN_FINISHED"
+    assert "CUSTOM" not in [event["type"] for event in second]
+
+
+def test_failed_title_is_not_retried(
+    monkeypatch: pytest.MonkeyPatch, title_calls: list[str]
+) -> None:
+    """A failed title call leaves the run alone, and later runs don't try again."""
+    client = _serve_scripted_agent(
+        monkeypatch, lambda messages: ChatResponse(text="done")
+    )
+
+    for events in (_stream_run(client), _stream_run(client)):
+        assert "CUSTOM" not in [event["type"] for event in events]
+        assert events[-1]["type"] == "RUN_FINISHED"
+    assert title_calls == ["Who is in Dark?"]
+
+
+def test_agent_ends_with_run_error_when_no_model_answers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A chain with no working model ends the stream with RUN_ERROR."""
+
+    def run_loop(self: Agent, question: str, *, state: RunState, emit: Emit) -> str:
         raise AllModelsFailed([])
 
     monkeypatch.setattr(Agent, "run_loop", run_loop)
-    client = TestClient(create_app(build_agent(make_settings())))
 
-    response = client.post("/chat", json={"message": "Who is in Dark?"})
+    events = _stream_run(_make_client(make_settings()))
 
-    assert response.status_code == 503
+    assert [event["type"] for event in events] == ["RUN_STARTED", "RUN_ERROR"]
+    assert events[-1]["code"] == "all_models_failed"
+
+
+def test_agent_refuses_second_run_in_running_chat(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A chat takes one run at a time, and is free again once its run ends."""
+    during_run: list[int] = []
+
+    def run_loop(self: Agent, question: str, *, state: RunState, emit: Emit) -> str:
+        if not during_run:
+            during_run.append(client.post("/agent", json=_run_input()).status_code)
+        return "done"
+
+    monkeypatch.setattr(Agent, "run_loop", run_loop)
+    client = _make_client(make_settings())
+
+    first = client.post("/agent", json=_run_input())
+    after_run = client.post("/agent", json=_run_input())
+
+    assert during_run == [409]
+    assert first.status_code == 200
+    assert after_run.status_code == 200

@@ -47,15 +47,24 @@ plot_episodes_max = 60
 
 # Character photos
 fandom_search_limit = 3
-# A Fandom page counts as a character's if one of its categories contains
-# one of these words, without case. Most wikis say "Characters"; Game of
+# A Fandom search hit counts as a character's page if one of its categories
+# contains one of these words, without case. Most wikis say "Characters"; Game of
 # Thrones and Harry Potter say "Individuals".
 fandom_character_categories = ["character", "individual"]
-photo_characters_max = 20
+# A page with a character's exact name counts unless one of its categories
+# contains one of these words. Such a page only lists others.
+fandom_skip_categories = ["disambig"]
+# Fandom takes at most 50 names in one request.
+photo_characters_max = 50
 
 # Agent
 agent_max_steps = 8
 prompts_dir = "prompts"
+
+# Chat titles
+chat_title_max_chars = 40
+# Per attempt. The run stays open until the title arrives or fails.
+chat_title_timeout_seconds = 10.0
 
 # Models. These are the defaults for each entry of LLM_CHAIN.
 llm_max_attempts = 3
@@ -66,6 +75,10 @@ llm_backoff_seconds = 2.0
 # How long a model rests after a 429 or after running out of attempts.
 llm_unavailable_rest_seconds = 60.0
 llm_exhausted_rest_seconds = 30.0
+
+# How hard Gemini thinks before it answers a chat. It returns thought summaries
+# only from medium up, and a higher level makes the reply slower.
+gemini_thinking_level = "medium"
 
 # Decider, used only when DECIDER_URL is set
 evaluator_timeout_seconds = 10.0
@@ -85,9 +98,11 @@ review_fail_open = true
 # find_plot returns its plot and cast text, then episode summaries.
 tool_output_max_chars = 16000
 # Each rule is { pattern = "<regex>", reason = "<why>" }, matched against
-# "<tool name> <JSON arguments>".
+# "<tool name> <JSON arguments>". A remove_character block is checked the same way.
 tool_blocked_rules = []
-tool_approval_rules = []
+tool_approval_rules = [
+    { pattern = "^remove_character ", reason = "Removing a character needs the user's approval." },
+]
 step_budget_max = 16
 step_budget_min = 0
 

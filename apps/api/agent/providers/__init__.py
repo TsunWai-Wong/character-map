@@ -2,6 +2,7 @@
 
 from .base import (
     Attachment,
+    ChatChunk,
     ChatResponse,
     Message,
     Provider,
@@ -25,6 +26,7 @@ from .openai_provider import OpenAIProvider
 __all__ = [
     "AllModelsFailed",
     "Attachment",
+    "ChatChunk",
     "ChatResponse",
     "CooldownRecord",
     "ErrorClass",

@@ -1,8 +1,8 @@
 # The character-graph agent
 
-Ask about a movie or series. The agent answers with a Mermaid graph of the
-main characters and their relations, then a list of each character's image
-URL.
+Ask about a movie or series. The agent maps its characters and their
+relations as a graph, and edits that graph when you ask. The CLI prints the
+reply, then the graph:
 
 ```sh
 uv run python -m src.main "Who are the main characters in Breaking Bad?"
@@ -18,29 +18,90 @@ The web app's chat panel talks to `src/server.py`:
 uv run uvicorn src.server:build_app --factory --reload --port 8000
 ```
 
-`POST /chat` takes `{"message", "session_id"}` and returns
-`{"session_id", "reply"}`. Leave out `session_id` to start a chat; send the
-returned one back to continue it, so the model sees the earlier turns.
-Sessions live in memory and end when the server stops. A 503 means no model
-in `LLM_CHAIN` answered.
+`POST /agent` takes an AG-UI `RunAgentInput` and streams the run as SSE
+events while it happens:
+
+```sh
+curl -N localhost:8000/agent -H 'Content-Type: application/json' \
+  -d '{"threadId":"t1","runId":"r1","messages":[{"id":"m1","role":"user","content":"Who are the main characters in Dark?"}]}'
+```
+
+- `threadId` is the session id. A new one starts a chat; sending it again
+  continues that chat, so the model sees the earlier turns. Sessions live in
+  memory and end when the server stops.
+- Only the last user message is read, because the session keeps the history.
+- The run streams `RUN_STARTED`, then `STEP_STARTED` and `STEP_FINISHED`
+  around each model call.
+- Within a step, the model's thought summaries stream as `REASONING_*` and its
+  text as `TEXT_MESSAGE_*`. Text the model writes before a tool call is a
+  message of its own. A guardrail's answer comes as one piece.
+- The model answers in JSON, as a list of blocks, but clients never see it.
+  The server sends only the text of the `message` blocks, as one message with
+  a blank line between blocks.
+- The other blocks edit the graph of characters and relations. Each one goes
+  out as a `STATE_DELTA` as soon as it is complete. The run starts from the
+  graph in `state`, `{ characters, relations }`, both keyed by id. A block that
+  can't be applied is skipped, and the run records why.
+- A `remove_character` block waits for the user. The run then ends with an
+  `interrupt` outcome that lists the `names`. The next run's `resume` answers
+  it with `{ interruptId, status, payload }`:
+  - `resolved` with `payload: true` removes the characters, and with `false`
+    keeps them. Such a run makes no model call.
+  - `cancelled` keeps them too, and the run answers the new user message.
+- Before the user's message, the model reads a `[Board update]` note with what
+  the graph can't show: each entry of `context`, such as the selected cards,
+  the edits since the last message, and the blocks of its last answer that were
+  skipped. With nothing to tell, there is no note.
+- The panel sends those edits in `forwardedProps`, as `{ edits }`, oldest first.
+  Each is `{ by, changes }`, where `by` is `user` or `agent` and a change is
+  `{ id, before, after }`. An added item has no `before`, and a removed one no
+  `after`.
+- After the reply, one more `STATE_DELTA` sets the photos of the characters the
+  agent added. A chat that has read no plot gets none.
+- After each model call, `CUSTOM` `context_usage` carries `{ used, window }`:
+  that call's input and output tokens, without thinking, and the model's token
+  budget. It drops on the first call after `ContextBudget` summarizes older
+  runs.
+- A chat's first run also sends `CUSTOM` `chat_title`, a short title for the
+  chat, as soon as the model has written it. If that fails, the run goes on
+  without one, and later runs don't try again.
+- Each tool call is `TOOL_CALL_START`, `TOOL_CALL_ARGS` and `TOOL_CALL_END`,
+  then `TOOL_CALL_RESULT` once the tool has run.
+- The run ends with `RUN_FINISHED`, which carries the run's token `usage`. A
+  failed run ends with `RUN_ERROR` instead, and keeps the text sent so far.
+- A chat takes one run at a time. A second run on it gets `409` until the
+  first ends, even if the client stopped listening.
+- Browsers may call it only from the origins in `CORS_ORIGINS`.
 
 ## How it works
 
-`src/main.py` `build_agent()` puts the harness in `agent/` together:
+The code is in three folders:
+
+- `agent/` is the generic harness: the loop, providers and guardrails. It
+  knows nothing about blocks or AG-UI.
+- `gen_ui/` is what the chat panel needs. `blocks.py` has the JSON Schema of
+  the answer and reads the text out of it, even before the JSON is complete.
+  `graph.py` has the graph and applies the blocks to it. `stream.py` turns a
+  run's events into AG-UI events.
+- `src/` is the app: the movie tools, settings, server and CLI.
+
+`src/main.py` `build_agent()` puts them together:
 
 1. **Prompt.** `prompts/character_graph.md` tells the model to call
-   `find_plot`, list every character the plot or cast list names, call
-   `find_character_photos` once, and answer in a fixed Markdown shape. Each
-   edge must read as a sentence the tool text states, such as "Saito hires
-   Cobb".
-2. **Tools.** The two tools in `docs/movie_tools.md`.
+   `find_plot`, list every character the plot or cast list names, and edit
+   the graph in blocks. Each relation must read as a sentence the tool
+   text states, such as "Saito hires Cobb". The prompt ends with the graph as
+   it is now, rebuilt before each model call.
+2. **Tools.** `find_plot`, in `docs/movie_tools.md`.
 3. **Models.** `LLMService` tries `LLM_CHAIN` in order. A model that is rate
    limited rests for `llm_unavailable_rest_seconds`, and the next one answers.
+   Once a reply has started to stream, a failure ends the run instead.
 4. **Middleware**, cheapest first:
    - `StepBudget` caps the steps of a run.
    - `TieredApproval` blocks or pauses tool calls that match
      `tool_blocked_rules` or `tool_approval_rules`. On a pause, the CLI
-     asks `y/N`.
+     asks `y/N`. `UiStream` checks each `remove_character` block here too, as
+     if it were a tool call. The rule for it is in `config.toml`.
    - `ToolResultSanitizer` caps tool output at `tool_output_max_chars`. It
      also marks the output as data with an evidence id, such as `E1`.
    - `ContextBudget` summarizes older runs when a call's input passes
@@ -58,6 +119,11 @@ Flash models allowed only 20 a day. Google does not publish these numbers;
 check the project's limits at aistudio.google.com/rate-limit.
 
 One question takes about three model calls.
+
+`gemini_thinking_level` in `config.toml` sets how hard the chat's model thinks.
+`gemini-3.5-flash-lite` sends thought summaries only from `medium` up, and
+`gemini-3.1-flash-lite` sent none at `medium`. Every Gemini model in the chain
+must accept a thinking level.
 
 ## Not used by this agent
 
