@@ -11,8 +11,13 @@ import { cn } from "@workspace/ui/lib/utils"
 
 import { AgentComposer, FADE_IN, FADE_OUT } from "./agent-composer"
 import { ChatMessages } from "./chat-messages"
-import { applyChange, placeBelow, readGraph } from "./graph-state"
-import type { CharacterNodeType, ChatMessage, ContextUsage } from "./types"
+import { applyEdit, placeBelow, readGraph, readSelection } from "./graph-state"
+import type {
+  CharacterNodeType,
+  ChatMessage,
+  ContextUsage,
+  GraphState,
+} from "./types"
 
 // POST /agent in apps/api/src/server.py.
 const AGENT_URL = `${process.env.NEXT_PUBLIC_AGENT_API_URL}/agent`
@@ -60,7 +65,7 @@ function AgentPanel({ suggestedQueries }: { suggestedQueries: string[] }) {
     startTransition(async () => {
       try {
         await agent.runAgent(
-          {},
+          { context: readSelection(flow) },
           {
             onStepStartedEvent: () => setStatus("Thinking…"),
             // The buffer holds the thoughts before this event.
@@ -76,16 +81,14 @@ function AgentPanel({ suggestedQueries }: { suggestedQueries: string[] }) {
             },
             onToolCallResultEvent: ({ event }) =>
               add("step", steps.get(event.toolCallId) ?? ""),
-            onStateDeltaEvent: ({ event }) => {
+            // The client patches `state`, its own copy, after this. It never
+            // has the user's edits during the run; only the board does.
+            onStateDeltaEvent: ({ event, state }) => {
               setStatus("Updating the board…")
               // Draw now, so the next change finds the cards this one adds.
-              flushSync(() => {
-                for (const change of event.delta)
-                  applyChange(flow, change, nextPosition)
-              })
-              // The client would patch its own copy, which lacks the user's
-              // edits during the run.
-              return { stopPropagation: true }
+              flushSync(() =>
+                applyEdit(flow, state as GraphState, event.delta, nextPosition)
+              )
             },
             onCustomEvent: ({ event }) => {
               if (event.name === "chat_title") setTitle(event.value as string)

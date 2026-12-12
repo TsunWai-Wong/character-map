@@ -322,6 +322,85 @@ def _add(*names: str) -> ChatResponse:
     return ChatResponse(text=write_answer("Done.", *blocks))
 
 
+def _record_prompts(monkeypatch: pytest.MonkeyPatch, *answers: str) -> list[list[str]]:
+    """Make the model give these answers, and return the messages of each call."""
+    prompts: list[list[str]] = []
+    replies = list(answers)
+
+    def stream_chat(
+        self: GeminiProvider, *, messages: list[Message], **kwargs: object
+    ) -> Iterator[ChatChunk | ChatResponse]:
+        prompts.append([message.text for message in messages])
+        yield ChatChunk(text=replies[0])
+        yield ChatResponse(text=replies.pop(0))
+
+    monkeypatch.setattr(GeminiProvider, "stream_chat", stream_chat)
+    return prompts
+
+
+def test_note_tells_what_changed_since_the_last_answer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The note has the agent's edits and skips, the user's edits and the context."""
+    client = _serve_scripted_agent(monkeypatch, lambda messages: ChatResponse())
+    skipped = {"type": "remove_character", "id": "gus"}
+    prompts = _record_prompts(
+        monkeypatch,
+        write_answer("Done.", {"type": "add_character", "name": "Hank"}, skipped),
+        write_answer("Ok."),
+        write_answer("Ok."),
+    )
+    walter = {"characters": {"w1": {"name": "Walter"}}}
+    renamed = {"characters": {"w1": {"name": "Heisenberg"}}}
+    selected = {"description": "Selected on the board", "value": "w1"}
+
+    client.post("/agent", json={**_run_input(), "state": walter})
+    client.post("/agent", json={**_run_input(), "state": renamed})
+    client.post(
+        "/agent", json={**_run_input(), "state": renamed, "context": [selected]}
+    )
+
+    question = "Who is in Dark?"
+    assert prompts[0] == [question]
+    assert prompts[1] == [
+        question,
+        "Done.",
+        "[Board update]\n"
+        "Your last answer:\n"
+        "- added Hank (no role)\n"
+        f"- skipped {skipped}: No character 'gus' in the graph.\n"
+        "Since then, the user:\n"
+        "- changed Walter (no role) to Heisenberg (no role)\n"
+        "- removed Hank (no role)",
+        question,
+    ]
+    # Nothing changed since, so only the selection is new.
+    assert prompts[2][-2:] == [
+        "[Board update]\nSelected on the board: w1",
+        question,
+    ]
+
+
+def test_note_covers_a_failed_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    """What a run did before it failed is on the board, so the next run hears it."""
+    client = _serve_scripted_agent(monkeypatch, lambda messages: ChatResponse())
+    run_loop = Agent.run_loop
+
+    def fail_after_answer(self: Agent, *args: Any, **kwargs: Any) -> str:
+        run_loop(self, *args, **kwargs)
+        raise ValueError("failed")
+
+    add_hank = write_answer({"type": "add_character", "name": "Hank"})
+    prompts = _record_prompts(monkeypatch, add_hank, write_answer("Ok."))
+    with monkeypatch.context() as patch:
+        patch.setattr(Agent, "run_loop", fail_after_answer)
+        assert _stream_run(client)[-1]["type"] == "RUN_ERROR"
+
+    _stream_run(client)
+
+    assert "Your last answer:\n- added Hank (no role)" in prompts[1][-2]
+
+
 def test_added_characters_get_photos(
     monkeypatch: pytest.MonkeyPatch, photo_calls: list[tuple[object, ...]]
 ) -> None:

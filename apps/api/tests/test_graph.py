@@ -17,6 +17,7 @@ from gen_ui.graph import (
     GraphState,
     Relation,
     apply_block,
+    describe_changes,
 )
 
 
@@ -147,3 +148,44 @@ def test_unknown_item_is_skipped(graph: GraphState, block: GraphBlock) -> None:
     with pytest.raises(BlockSkipped, match="(?i)gus"):
         apply_block(graph, block)
     assert graph == before
+
+
+def test_unfinished_items_print_without_gaps() -> None:
+    """A card without a name and a relation without a label still read well."""
+    graph = GraphState(
+        characters={"a": Character(name=""), "b": Character(name="Hank")},
+        relations={"r": Relation(source="b", target="a")},
+    )
+
+    assert "- a: unnamed (no role)" in str(graph)
+    assert "- r: Hank -- no label --> unnamed" in str(graph)
+
+
+def test_describe_changes_names_each_change_once(graph: GraphState) -> None:
+    """A rename does not change its relations, nor a new photo its character."""
+    after = graph.model_copy(deep=True)
+    after.characters["walter-1"].name = "Heisenberg"
+    after.characters["jesse-1"].image = "jesse.png"
+    after.characters["skyler-1"] = Character(name="Skyler", role="wife")
+    after.relations["partner-1"].label = "cooks with"
+    after.relations["chases-1"].target = "jesse-1"
+
+    assert describe_changes(graph, after) == [
+        "changed Walter White (no role) to Heisenberg (no role)",
+        "changed Heisenberg -- partner --> Jesse to Heisenberg -- cooks with --> Jesse",
+        "changed Hank -- chases --> Heisenberg to Hank -- chases --> Jesse",
+        "added Skyler (wife)",
+    ]
+    assert describe_changes(after, after) == []
+
+
+def test_describe_changes_leaves_out_relations_of_removed(graph: GraphState) -> None:
+    """Only a relation whose characters are still there is named as removed."""
+    after = graph.model_copy(deep=True)
+    del after.characters["hank-1"]
+    after.relations.clear()
+
+    assert describe_changes(graph, after) == [
+        "removed Hank (no role)",
+        "removed Walter White -- partner --> Jesse",
+    ]

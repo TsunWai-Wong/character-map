@@ -24,13 +24,13 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from agent.agent import Agent
-from agent.event_store import AGENT_MESSAGE, RunState
+from agent.event_store import AGENT_MESSAGE, INJECTED_MESSAGE, RunState
 from agent.llm_service import LLMService
 from agent.monitoring import setup_tracing
 from agent.prompts import PromptRegistry
 from agent.providers import AllModelsFailed
 from agent.session import Session
-from gen_ui.graph import GraphState
+from gen_ui.graph import GraphState, describe_changes
 from gen_ui.stream import UiStream
 from src.config import NonBlankStr, Settings
 from src.main import build_agent
@@ -205,9 +205,17 @@ def _stream_run(
     try:
         state = session.begin_run(question)
         state.shared_state = graph = GraphState.model_validate(run.state or {})
+        before = graph.model_dump()
         known = set(graph.characters)
+        if note := _write_note(session, run, graph):
+            state.record_message(INJECTED_MESSAGE, agent.llm.build_user_message(note))
         stream = UiStream(emit, agent.llm, state, graph)
-        answer = agent.run_loop(question, state=state, emit=stream.send_event)
+        try:
+            answer = agent.run_loop(question, state=state, emit=stream.send_event)
+        finally:
+            # A failed run's edits stay on the board too.
+            payload = {"before": before, "after": graph.model_dump()}
+            state.append_event("run", "graph_edited", payload=payload)
         stream.send_answer(answer)
         _add_photos(photos, state, graph, known, stream)
     except AllModelsFailed as error:
@@ -224,6 +232,39 @@ def _stream_run(
     if naming:
         naming.join()
     emit(end)
+
+
+def _write_note(session: Session, run: RunAgentInput, graph: GraphState) -> str:
+    """Tell the model what the graph alone does not show.
+
+    That is what its last answer changed, what the user changed since, and what
+    the panel adds as context, such as the selected cards.
+
+    Args:
+        session: The chat's session. Its log has the last run's graphs.
+        run: The run's input.
+        graph: The graph on the board now.
+
+    Returns:
+        The note, or an empty string when there is nothing to tell.
+    """
+    parts = [f"{item.description}: {item.value}" for item in run.context or []]
+    store = session.event_store
+    last = store.get_last_event("graph_edited")
+    if last and last.payload:
+        before = GraphState.model_validate(last.payload["before"])
+        after = GraphState.model_validate(last.payload["after"])
+        skipped = [
+            f"skipped {event.data['block']}: {event.data['reason']}"
+            for event in store.list_events("block_skipped", run_id=last.run_id)
+        ]
+        for heading, lines in (
+            ("Your last answer", describe_changes(before, after) + skipped),
+            ("Since then, the user", describe_changes(after, graph)),
+        ):
+            if lines:
+                parts.append("\n- ".join([f"{heading}:", *lines]))
+    return "\n".join(["[Board update]", *parts]) if parts else ""
 
 
 def _add_photos(

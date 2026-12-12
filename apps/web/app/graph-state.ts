@@ -1,4 +1,4 @@
-import type { JsonPatchOperation } from "@ag-ui/client"
+import type { Context, JsonPatchOperation } from "@ag-ui/client"
 import type { ReactFlowInstance } from "@xyflow/react"
 
 import type { CharacterNodeType, GraphState, Relation, Vector } from "./types"
@@ -28,6 +28,16 @@ function readGraph(flow: Flow): GraphState {
   }
 }
 
+// What the user has selected, which the graph doesn't show.
+function readSelection(flow: Flow): Context[] {
+  const ids = [...flow.getNodes(), ...flow.getEdges()]
+    .filter((item) => item.selected)
+    .map((item) => item.id)
+  return ids.length
+    ? [{ description: "Selected on the board", value: ids.join(", ") }]
+    : []
+}
+
 // Returns a function that gives each new card its place, in rows below the
 // cards already on the board.
 function placeBelow(nodes: CharacterNodeType[]): () => Vector {
@@ -48,9 +58,35 @@ function placeBelow(nodes: CharacterNodeType[]): () => Vector {
   }
 }
 
-// Applies one of the agent's changes to the board. Its path names the item,
-// such as /characters/walter-white-3f2a9c, or one field of it. Changes to an
-// item the user deleted do nothing.
+// Applies one of the agent's edits to the board, except where the user changed
+// the same thing during the run. `seen` is the graph as the agent knows it, so
+// any difference from the board is the user's.
+function applyEdit(
+  flow: Flow,
+  seen: GraphState,
+  changes: JsonPatchOperation[],
+  nextPosition: () => Vector
+) {
+  const board = readGraph(flow)
+  const isUserEdited = ({ op, path }: JsonPatchOperation) => {
+    const [, kind, id = "", field] = path.split("/")
+    const key = kind as keyof GraphState
+    const mine: Record<string, unknown> = board[key][id] ?? {}
+    const theirs: Record<string, unknown> = seen[key][id] ?? {}
+    const fields = op === "remove" ? Object.keys(mine) : field ? [field] : []
+    return fields.some((name) => mine[name] !== theirs[name])
+  }
+
+  // A card is removed together with its relations, so keep all or none.
+  if (changes.some((change) => change.op === "remove" && isUserEdited(change)))
+    return
+  for (const change of changes)
+    if (!isUserEdited(change)) applyChange(flow, change, nextPosition)
+}
+
+// Applies one change to the board. Its path names the item, such as
+// /characters/walter-white-3f2a9c, or one field of it. Changes to an item the
+// user deleted do nothing.
 function applyChange(
   flow: Flow,
   change: JsonPatchOperation,
@@ -100,4 +136,4 @@ function facingSides(source: Vector, target: Vector) {
   }
 }
 
-export { applyChange, placeBelow, readGraph }
+export { applyEdit, placeBelow, readGraph, readSelection }

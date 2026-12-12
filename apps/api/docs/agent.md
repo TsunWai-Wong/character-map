@@ -42,6 +42,10 @@ curl -N localhost:8000/agent -H 'Content-Type: application/json' \
   out as a `STATE_DELTA` as soon as it is complete. The run starts from the
   graph in `state`, `{ characters, relations }`, both keyed by id. A block that
   can't be applied is skipped, and the run records why.
+- Before the user's message, the model reads a `[Board update]` note with what
+  the graph can't show: what its last answer changed, which blocks were
+  skipped, what the user has changed since, and each entry of `context`, such
+  as the selected cards. With nothing to tell, there is no note.
 - After the reply, one more `STATE_DELTA` sets the photos of the characters the
   agent added. A chat that has read no plot gets none.
 - After each model call, `CUSTOM` `context_usage` carries `{ used, window }`:

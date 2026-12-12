@@ -25,6 +25,10 @@ class Character(BaseModel):
     role: str | None = None
     image: str | None = None
 
+    def __str__(self) -> str:
+        """Write the character without its photo, which the model never sees."""
+        return f"{self.name or 'unnamed'} ({self.role or 'no role'})"
+
 
 class Relation(BaseModel):
     """A line between two cards. The source and target are character ids."""
@@ -43,12 +47,11 @@ class GraphState(BaseModel):
     def __str__(self) -> str:
         """Write the graph as short lines with ids, for the model to read."""
         characters = [
-            f"- {character_id}: {character.name} ({character.role or 'no role'})"
+            f"- {character_id}: {character}"
             for character_id, character in self.characters.items()
         ]
         relations = [
-            f"- {relation_id}: {self.characters[relation.source].name}"
-            f" -- {relation.label} --> {self.characters[relation.target].name}"
+            f"- {relation_id}: {self.write_relation(relation)}"
             for relation_id, relation in self.relations.items()
         ]
         return "\n".join(
@@ -59,6 +62,49 @@ class GraphState(BaseModel):
                 *(relations or ["none"]),
             ]
         )
+
+    def write_relation(self, relation: Relation) -> str:
+        """Write a relation with names, such as "Hank -- chases --> Walter"."""
+        source = self.characters[relation.source].name or "unnamed"
+        target = self.characters[relation.target].name or "unnamed"
+        return f"{source} -- {relation.label or 'no label'} --> {target}"
+
+
+def describe_changes(before: GraphState, after: GraphState) -> list[str]:
+    """Say what changed from one graph to the next, for the model to read.
+
+    Relations that went away with a character are left out.
+
+    Args:
+        before: The older graph.
+        after: The newer graph.
+
+    Returns:
+        One line per change, such as "removed Hank (no role)".
+    """
+    # Relations use the newest names, so a rename is one change.
+    named = GraphState(characters=before.characters | after.characters)
+
+    def write_items(graph: GraphState) -> dict[str, str]:
+        """Write each character and relation, by id."""
+        characters = {id_: str(item) for id_, item in graph.characters.items()}
+        relations = {
+            id_: named.write_relation(item)
+            for id_, item in graph.relations.items()
+            if {item.source, item.target} <= after.characters.keys()
+        }
+        return characters | relations
+
+    old, new = write_items(before), write_items(after)
+    changes = []
+    for id_ in old | new:
+        if id_ not in new:
+            changes.append(f"removed {old[id_]}")
+        elif id_ not in old:
+            changes.append(f"added {new[id_]}")
+        elif old[id_] != new[id_]:
+            changes.append(f"changed {old[id_]} to {new[id_]}")
+    return changes
 
 
 class BlockSkipped(Exception):
