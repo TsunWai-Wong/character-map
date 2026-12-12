@@ -19,7 +19,7 @@ function CharacterNode({ id, data, selected }: NodeProps<CharacterNodeType>) {
   return (
     <div
       className={cn(
-        "flex h-32 w-72 gap-3 rounded-xl border border-black/10 bg-background p-2 shadow-sm transition-[border-color,box-shadow]",
+        "flex h-32 w-72 animate-in gap-3 rounded-xl border border-black/10 bg-background p-2 shadow-sm transition-[border-color,box-shadow] animation-duration-300 fade-in motion-reduce:animate-none",
         selected && "ring-2 ring-am-blue",
         // Linked by the hovered edge: blue border and a soft halo.
         linked && "border-am-blue ring-6 ring-am-blue/15"

@@ -1,8 +1,6 @@
 import type { Node } from "@xyflow/react"
 import type { LucideIcon } from "lucide-react"
 
-import type { GraphNode } from "@workspace/shared/types"
-
 export type Tool = "node" | "edge"
 
 export type RoleIconGroup = {
@@ -10,7 +8,19 @@ export type RoleIconGroup = {
   icons: { name: string; icon: LucideIcon }[]
 }
 
-export type CharacterNodeType = Node<GraphNode["data"], "character">
+export type Character = { name: string; role?: string; image?: string }
+
+// The source and target are character ids.
+export type Relation = { source: string; target: string; label?: string }
+
+// The graph the board and the agent share, by id. The server's copy is in
+// apps/api/gen_ui/graph.py.
+export type GraphState = {
+  characters: Record<string, Character>
+  relations: Record<string, Relation>
+}
+
+export type CharacterNodeType = Node<Character, "character">
 
 // A line in the chat. A step is a tool call the agent finished, such as
 // "Read the plot of Dark".

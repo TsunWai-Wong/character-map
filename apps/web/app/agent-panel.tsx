@@ -1,7 +1,9 @@
 "use client"
 
 import { useState, useTransition } from "react"
+import { flushSync } from "react-dom"
 import { HttpAgent } from "@ag-ui/client"
+import { useReactFlow } from "@xyflow/react"
 import { ChevronLeft, ChevronRight, Sparkles } from "lucide-react"
 
 import { Button } from "@workspace/ui/components/button"
@@ -9,7 +11,8 @@ import { cn } from "@workspace/ui/lib/utils"
 
 import { AgentComposer, FADE_IN, FADE_OUT } from "./agent-composer"
 import { ChatMessages } from "./chat-messages"
-import type { ChatMessage, ContextUsage } from "./types"
+import { applyChange, placeBelow, readGraph } from "./graph-state"
+import type { CharacterNodeType, ChatMessage, ContextUsage } from "./types"
 
 // POST /agent in apps/api/src/server.py.
 const AGENT_URL = `${process.env.NEXT_PUBLIC_AGENT_API_URL}/agent`
@@ -20,14 +23,8 @@ const FAILED = "The agent couldn't answer. Try again."
 // bottom centre (see agent-composer.tsx). Sending a message opens it again.
 function AgentPanel({ suggestedQueries }: { suggestedQueries: string[] }) {
   // One agent per chat. Its thread id is the chat's session on the server.
-  // Its state is the graph, which the agent's changes need to find in place.
-  const [agent] = useState(
-    () =>
-      new HttpAgent({
-        url: AGENT_URL,
-        initialState: { characters: {}, relations: {} },
-      })
-  )
+  const [agent] = useState(() => new HttpAgent({ url: AGENT_URL }))
+  const flow = useReactFlow<CharacterNodeType>()
   // The model names the chat during its first run.
   const [title, setTitle] = useState("New chat")
   const [messages, setMessages] = useState<ChatMessage[]>([])
@@ -55,6 +52,8 @@ function AgentPanel({ suggestedQueries }: { suggestedQueries: string[] }) {
     setMinimized(false)
     add("user", prompt)
     agent.addMessage({ id: crypto.randomUUID(), role: "user", content: prompt })
+    agent.setState(readGraph(flow))
+    const nextPosition = placeBelow(flow.getNodes())
     setStatus("Thinking…")
     // Each tool call's step, added once its result arrives.
     const steps = new Map<string, string>()
@@ -77,6 +76,17 @@ function AgentPanel({ suggestedQueries }: { suggestedQueries: string[] }) {
             },
             onToolCallResultEvent: ({ event }) =>
               add("step", steps.get(event.toolCallId) ?? ""),
+            onStateDeltaEvent: ({ event }) => {
+              setStatus("Updating the board…")
+              // Draw now, so the next change finds the cards this one adds.
+              flushSync(() => {
+                for (const change of event.delta)
+                  applyChange(flow, change, nextPosition)
+              })
+              // The client would patch its own copy, which lacks the user's
+              // edits during the run.
+              return { stopPropagation: true }
+            },
             onCustomEvent: ({ event }) => {
               if (event.name === "chat_title") setTitle(event.value as string)
               if (event.name !== "context_usage") return
