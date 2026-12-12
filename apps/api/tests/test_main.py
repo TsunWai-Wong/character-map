@@ -2,11 +2,10 @@
 
 import pytest
 
-from agent.providers import ChatResponse, GeminiProvider, Message, ToolCall
-from agent.tool_registry import ToolSchema
+from agent.providers import ChatResponse, Message, ToolCall
 from src.config import Settings
 from src.main import build_agent
-from tests.fakes import make_settings
+from tests.fakes import make_settings, script_model
 
 MIDDLEWARE = ("StepBudget", "TieredApproval", "ToolResultSanitizer", "ContextBudget")
 
@@ -36,14 +35,7 @@ def test_run_loop_sends_tool_result_back(monkeypatch: pytest.MonkeyPatch) -> Non
     ]
     sent: list[list[Message]] = []
 
-    def send_chat(
-        self: GeminiProvider,
-        messages: list[Message],
-        system: str | None = None,
-        tools: list[ToolSchema] | None = None,
-        text_format: object = None,
-        model: str | None = None,
-    ) -> ChatResponse:
+    def reply(messages: list[Message]) -> ChatResponse:
         sent.append(messages)
         return replies.pop(0)
 
@@ -57,7 +49,7 @@ def test_run_loop_sends_tool_result_back(monkeypatch: pytest.MonkeyPatch) -> Non
         """
         return f"photos of {characters} in {title}"
 
-    monkeypatch.setattr(GeminiProvider, "send_chat", send_chat)
+    script_model(monkeypatch, reply)
     settings = make_settings(
         gemini_api_key="test-key",
         llm_chain=[{"provider": "gemini", "model": "gemini-test"}],

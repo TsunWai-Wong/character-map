@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import itertools
 import logging
 import random
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import TYPE_CHECKING, cast
 
 from openinference.semconv.trace import SpanAttributes
@@ -15,6 +16,7 @@ from .models import ModelGateway, StructuredResponse
 from .monitoring import get_tracer, set_chat_input, set_chat_output
 from .providers import (
     Attachment,
+    ChatChunk,
     ChatResponse,
     Message,
     Provider,
@@ -113,6 +115,57 @@ class LLMService:
             )
             set_chat_output(span, response)
             return response
+
+    def stream_chat(
+        self,
+        messages: list[Message],
+        on_chunk: Callable[[ChatChunk], None],
+        system: str | None = None,
+        tools: list[ToolSchema] | None = None,
+        text_format: type[BaseModel] | None = None,
+    ) -> ChatResponse:
+        """Call the best available model and stream its reply.
+
+        Retries and fallback stop at the first chunk, so a reply never mixes
+        two models. A later failure raises as it is.
+
+        Args:
+            messages: The conversation.
+            on_chunk: Receives each chunk of text or thought.
+            system: The system instruction.
+            tools: Tools the model may call.
+            text_format: A Pydantic model for structured output.
+
+        Returns:
+            The model's whole response.
+
+        Raises:
+            AllModelsFailed: The chain ran out before a first chunk.
+        """
+
+        def open_stream(
+            provider: Provider, choice: ModelChoice
+        ) -> Iterator[ChatChunk | ChatResponse]:
+            """Open a stream and wait for its first item."""
+            items = provider.stream_chat(
+                messages=messages,
+                system=system,
+                tools=tools,
+                text_format=text_format,
+                model=choice.model,
+            )
+            return itertools.chain([next(items)], items)
+
+        with tracer.start_as_current_span(
+            "llm.chat", openinference_span_kind="llm"
+        ) as span:
+            set_chat_input(span, messages, system)
+            for item in self._run_chain(span, None, open_stream):
+                if isinstance(item, ChatResponse):
+                    set_chat_output(span, item)
+                    return item
+                on_chunk(item)
+        raise ValueError("The stream ended without a response.")
 
     def generate_response[T: BaseModel](
         self,

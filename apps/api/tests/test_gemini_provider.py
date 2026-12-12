@@ -1,8 +1,18 @@
 """Tests that the Gemini adapter speaks the SDK's types, with no network."""
 
+from collections.abc import Iterator
+
+import pytest
 from google.genai import types
 
-from agent.providers import GeminiProvider, Message, ToolResult
+from agent.providers import (
+    ChatChunk,
+    ChatResponse,
+    GeminiProvider,
+    Message,
+    ToolResult,
+    Usage,
+)
 from agent.tool_registry import ToolRegistry
 from src.services import build_services
 from src.tools import register_all
@@ -64,3 +74,54 @@ def test_call_id_and_signature_round_trip() -> None:
     assert model_part[0].thought_signature == b"signature"
     assert tool_part[0].function_response is not None
     assert tool_part[0].function_response.id == "call-7"
+
+
+def test_stream_keeps_thoughts_out_of_reply(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Text and thoughts stream as chunks; the response has the text and the call."""
+    parts = [
+        types.Part(text="**Planning**", thought=True),
+        types.Part(text="Let me "),
+        types.Part(text="look."),
+        types.Part(function_call=types.FunctionCall(id="call-7", name="find_plot")),
+        # Gemini ends each stream with an empty text.
+        types.Part(text=""),
+    ]
+    configs: list[types.GenerateContentConfig] = []
+
+    def generate_content_stream(
+        *, config: types.GenerateContentConfig, **kwargs: object
+    ) -> Iterator[types.GenerateContentResponse]:
+        configs.append(config)
+        for part in parts:
+            yield types.GenerateContentResponse(
+                candidates=[types.Candidate(content=types.Content(parts=[part]))]
+            )
+        yield types.GenerateContentResponse(
+            usage_metadata=types.GenerateContentResponseUsageMetadata(
+                prompt_token_count=10, candidates_token_count=4, total_token_count=20
+            )
+        )
+
+    provider = GeminiProvider(
+        make_settings(gemini_api_key="test-key", gemini_thinking_level="medium"),
+        timeout=None,
+    )
+    monkeypatch.setattr(
+        provider.client.models, "generate_content_stream", generate_content_stream
+    )
+
+    *chunks, response = provider.stream_chat([Message(role="user", text="Hi")])
+
+    assert chunks == [
+        ChatChunk(text="**Planning**", is_thought=True),
+        ChatChunk(text="Let me "),
+        ChatChunk(text="look."),
+    ]
+    assert isinstance(response, ChatResponse)
+    assert response.text == "Let me look."
+    assert [call.id for call in response.tool_calls] == ["call-7"]
+    assert response.usage == Usage(input_tokens=10, output_tokens=4, total_tokens=20)
+    thinking = configs[0].thinking_config
+    assert thinking is not None
+    assert thinking.include_thoughts
+    assert thinking.thinking_level is types.ThinkingLevel.MEDIUM

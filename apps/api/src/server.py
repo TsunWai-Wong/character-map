@@ -2,7 +2,6 @@
 
 import logging
 import threading
-import uuid
 from collections.abc import Iterator
 from queue import Queue
 
@@ -14,9 +13,6 @@ from ag_ui.core import (
     RunErrorEvent,
     RunFinishedEvent,
     RunStartedEvent,
-    TextMessageContentEvent,
-    TextMessageEndEvent,
-    TextMessageStartEvent,
     TextPart,
     TokenUsage,
     UserMessage,
@@ -197,17 +193,13 @@ def _stream_run(
     end: BaseEvent
     try:
         state = session.begin_run(question)
-        answer = agent.run_loop(question, state=state, emit=emit)
+        agent.run_loop(question, state=state, emit=emit)
     except AllModelsFailed as error:
         end = RunErrorEvent(message=str(error), code="all_models_failed")
     except Exception:
         logger.exception("Run %s in chat %s failed", run.run_id, run.thread_id)
         end = RunErrorEvent(message="The agent failed. Try again.")
     else:
-        message_id = uuid.uuid4().hex
-        emit(TextMessageStartEvent(message_id=message_id, role="assistant"))
-        emit(TextMessageContentEvent(message_id=message_id, delta=answer))
-        emit(TextMessageEndEvent(message_id=message_id))
         end = RunFinishedEvent(
             thread_id=run.thread_id, run_id=run.run_id, usage=[_count_tokens(state)]
         )

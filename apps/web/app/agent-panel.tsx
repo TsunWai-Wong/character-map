@@ -32,11 +32,12 @@ function AgentPanel({ suggestedQueries }: { suggestedQueries: string[] }) {
   const [contextUsed, setContextUsed] = useState(0)
   const [isPending, startTransition] = useTransition()
 
-  function add(role: ChatMessage["role"], text: string) {
-    setMessages((current) => [
-      ...current,
-      { id: crypto.randomUUID(), role, text },
-    ])
+  function add(
+    role: ChatMessage["role"],
+    text: string,
+    id: string = crypto.randomUUID()
+  ) {
+    setMessages((current) => [...current, { id, role, text }])
   }
 
   function send(text: string) {
@@ -56,6 +57,12 @@ function AgentPanel({ suggestedQueries }: { suggestedQueries: string[] }) {
           {},
           {
             onStepStartedEvent: () => setStatus("Thinking…"),
+            // The buffer holds the thoughts before this event.
+            onReasoningMessageContentEvent: ({
+              event,
+              reasoningMessageBuffer,
+            }) =>
+              setStatus(thinkingStatus(reasoningMessageBuffer + event.delta)),
             onToolCallStartEvent: ({ event }) =>
               setStatus(toolStatus(event.toolCallName)),
             onToolCallEndEvent: ({ event, toolCallName, toolCallArgs }) => {
@@ -69,9 +76,14 @@ function AgentPanel({ suggestedQueries }: { suggestedQueries: string[] }) {
               const usage = event.value as ContextUsage
               setContextUsed(usage.used / usage.window)
             },
-            onTextMessageStartEvent: () => setStatus(null),
-            onTextMessageEndEvent: ({ textMessageBuffer }) =>
-              add("agent", textMessageBuffer),
+            onTextMessageStartEvent: ({ event }) => {
+              setStatus(null)
+              add("agent", "", event.messageId)
+            },
+            onTextMessageContentEvent: ({ event }) =>
+              setMessages((current) =>
+                appendText(current, event.messageId, event.delta)
+              ),
             onRunErrorEvent: () => add("agent", FAILED),
           }
         )
@@ -153,6 +165,20 @@ function AgentPanel({ suggestedQueries }: { suggestedQueries: string[] }) {
       />
     </>
   )
+}
+
+// The chat with more text at the end of one message.
+function appendText(messages: ChatMessage[], id: string, delta: string) {
+  return messages.map((message) =>
+    message.id === id ? { ...message, text: message.text + delta } : message
+  )
+}
+
+// The status line while the model thinks. Each thought is a bold heading and a
+// few sentences; only the latest heading shows.
+function thinkingStatus(thoughts: string) {
+  const heading = [...thoughts.matchAll(/\*\*(.+?)\*\*/g)].at(-1)?.[1]
+  return heading ? `Thinking… ${heading}` : "Thinking…"
 }
 
 // The status line while a server tool runs.

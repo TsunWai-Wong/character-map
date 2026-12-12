@@ -1,7 +1,7 @@
 """Tests that the server streams runs and keeps each chat's session."""
 
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import Any
 
 import pytest
@@ -9,9 +9,12 @@ from fastapi.testclient import TestClient
 
 from agent.agent import Agent, Emit
 from agent.event_store import EventStore, RunState
+from agent.guardrails import StepBudget
+from agent.middleware import Stop
 from agent.models import StructuredResponse, Usage
 from agent.providers import (
     AllModelsFailed,
+    ChatChunk,
     ChatResponse,
     GeminiProvider,
     Message,
@@ -20,7 +23,7 @@ from agent.providers import (
 from src.config import Settings
 from src.main import build_agent
 from src.server import ChatTitle, create_app
-from tests.fakes import make_settings
+from tests.fakes import make_settings, script_model
 
 
 @pytest.fixture(autouse=True)
@@ -50,11 +53,6 @@ def _serve_scripted_agent(
 ) -> TestClient:
     """Serve an agent whose model answers with reply, and a stand-in find_plot."""
 
-    def send_chat(
-        self: GeminiProvider, messages: list[Message], *args: object, **kwargs: object
-    ) -> ChatResponse:
-        return reply(messages)
-
     def find_plot(title: str, kind: str) -> str:
         """Stand in for the real tool.
 
@@ -64,7 +62,7 @@ def _serve_scripted_agent(
         """
         return f"plot of {title}"
 
-    monkeypatch.setattr(GeminiProvider, "send_chat", send_chat)
+    script_model(monkeypatch, reply)
     settings = make_settings(
         gemini_api_key="test-key",
         llm_chain=[{"provider": "gemini", "model": "gemini-test"}],
@@ -123,7 +121,8 @@ def test_agent_streams_run_in_order(monkeypatch: pytest.MonkeyPatch) -> None:
         ),
         ChatResponse(
             text="Jonas and Martha.",
-            usage=Usage(input_tokens=30, output_tokens=5, total_tokens=35),
+            # 10 of these tokens are thinking.
+            usage=Usage(input_tokens=30, output_tokens=5, total_tokens=45),
         ),
     ]
     client = _serve_scripted_agent(
@@ -142,11 +141,11 @@ def test_agent_streams_run_in_order(monkeypatch: pytest.MonkeyPatch) -> None:
         "TOOL_CALL_END",
         "TOOL_CALL_RESULT",
         "STEP_STARTED",
-        "STEP_FINISHED",
-        "CUSTOM",
         "TEXT_MESSAGE_START",
         "TEXT_MESSAGE_CONTENT",
         "TEXT_MESSAGE_END",
+        "STEP_FINISHED",
+        "CUSTOM",
         "RUN_FINISHED",
     ]
     assert events[0]["threadId"] == "chat-1"
@@ -154,15 +153,67 @@ def test_agent_streams_run_in_order(monkeypatch: pytest.MonkeyPatch) -> None:
     assert json.loads(events[5]["delta"]) == arguments
     assert events[7]["toolCallId"] == "call-1"
     assert "plot of Dark" in events[7]["content"]
-    assert events[12]["delta"] == "Jonas and Martha."
-    # Each model call's own total, not the run's sum.
-    assert [events[3]["value"], events[10]["value"]] == [
+    assert events[10]["delta"] == "Jonas and Martha."
+    # Each call's own input and output, without thinking.
+    assert [events[3]["value"], events[13]["value"]] == [
         {"used": 12, "window": 1000},
         {"used": 35, "window": 1000},
     ]
     assert events[-1]["usage"] == [
-        {"inputTokens": 40, "outputTokens": 7, "totalTokens": 47}
+        {"inputTokens": 40, "outputTokens": 7, "totalTokens": 57}
     ]
+
+
+def test_agent_streams_thoughts_then_text(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Thoughts and reply text stream as two messages, each closed in turn."""
+
+    def stream_chat(
+        self: GeminiProvider, *args: object, **kwargs: object
+    ) -> Iterator[ChatChunk | ChatResponse]:
+        yield ChatChunk(text="**Listing", is_thought=True)
+        yield ChatChunk(text=" characters**", is_thought=True)
+        yield ChatChunk(text="Jonas ")
+        yield ChatChunk(text="and Martha.")
+        yield ChatResponse(text="Jonas and Martha.")
+
+    client = _serve_scripted_agent(monkeypatch, lambda messages: ChatResponse())
+    monkeypatch.setattr(GeminiProvider, "stream_chat", stream_chat)
+
+    events = _stream_run(client)
+
+    assert [event["type"] for event in events] == [
+        "RUN_STARTED",
+        "STEP_STARTED",
+        "REASONING_START",
+        "REASONING_MESSAGE_START",
+        "REASONING_MESSAGE_CONTENT",
+        "REASONING_MESSAGE_CONTENT",
+        "REASONING_MESSAGE_END",
+        "REASONING_END",
+        "TEXT_MESSAGE_START",
+        "TEXT_MESSAGE_CONTENT",
+        "TEXT_MESSAGE_CONTENT",
+        "TEXT_MESSAGE_END",
+        "STEP_FINISHED",
+        "RUN_FINISHED",
+    ]
+    assert [event["delta"] for event in events if "delta" in event] == [
+        "**Listing",
+        " characters**",
+        "Jonas ",
+        "and Martha.",
+    ]
+
+
+def test_stopped_run_sends_its_reason(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A guardrail's answer never streams, but still reaches the chat."""
+    client = _serve_scripted_agent(monkeypatch, lambda messages: ChatResponse())
+    monkeypatch.setattr(StepBudget, "before_model", lambda self, state: Stop("No."))
+
+    events = _stream_run(client)
+
+    assert [event["delta"] for event in events if "delta" in event] == ["No."]
+    assert events[-1]["type"] == "RUN_FINISHED"
 
 
 def test_context_usage_drops_on_the_call_after_compaction(

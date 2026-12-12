@@ -72,6 +72,10 @@ llm_backoff_seconds = 2.0
 llm_unavailable_rest_seconds = 60.0
 llm_exhausted_rest_seconds = 30.0
 
+# How hard Gemini thinks before it answers a chat. It returns thought summaries
+# only from medium up, and a higher level makes the reply slower.
+gemini_thinking_level = "medium"
+
 # Decider, used only when DECIDER_URL is set
 evaluator_timeout_seconds = 10.0
 evaluator_max_attempts = 3

@@ -117,6 +117,7 @@ class Settings(BaseSettings):
     # From config.toml: agent and models
     agent_max_steps: PositiveInt
     prompts_dir: Path
+    gemini_thinking_level: ReasoningEffort
     llm_max_attempts: PositiveInt
     llm_timeout_seconds: PositiveFloat
     llm_token_budget: PositiveInt

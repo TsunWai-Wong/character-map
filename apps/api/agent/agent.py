@@ -42,8 +42,9 @@ from .middleware import (
     Stop,
 )
 from .monitoring import get_tracer
-from .providers import ChatResponse, Message, ToolCall, ToolResult
+from .providers import ChatChunk, ChatResponse, Message, ToolCall, ToolResult
 from .skills import SkillRegistry
+from .streaming import ReplyStream
 from .tool_registry import ToolRegistry, ToolSchema
 
 if TYPE_CHECKING:
@@ -177,6 +178,7 @@ class Agent:
                     state, question, steps, span, files, pending, emit
                 )
             except _Halted as halted:
+                self._send_text(emit, halted.reason)
                 return self._finish_run(span, state, halted.reason)
 
     def resume_run(
@@ -257,7 +259,10 @@ class Agent:
             if self._apply_gate("on_model_stop", state, answer):
                 continue
 
-            return self._finish_run(span, state, self._read_answer(state, answer))
+            if self.answer_as_claims:
+                answer = self._read_claims(state, answer)
+                self._send_text(emit, answer)
+            return self._finish_run(span, state, answer)
 
         raise AgentLoopError(f"Agent did not complete within {max_steps} steps")
 
@@ -301,15 +306,23 @@ class Agent:
             state: The current run.
             tool_schemas: Tools the model may call. None offers no tools.
             span: The run's span.
-            emit: Receives the step's start and end, then its context use.
+            emit: Receives the step, the reply as it streams, then the context use.
 
         Returns:
             The model's reply.
         """
         emit(StepStartedEvent(step_name="model_call"))
+        reply = ReplyStream(emit)
+
+        def send_chunk(chunk: ChatChunk) -> None:
+            """Send a chunk on. Claims are JSON, so their text waits for the end."""
+            if chunk.is_thought or not self.answer_as_claims:
+                reply.add_chunk(chunk)
+
         # Rebuilt each call so a loaded skill or new summary applies at once.
-        response = self.llm.send_chat(
+        response = self.llm.stream_chat(
             messages=self.context.build_messages(state),
+            on_chunk=send_chunk,
             system=self.context.build_system_prompt(
                 skills=self.skills.get_menu() if self.skills else None,
                 skill_docs=self.skills.get_active_docs() if self.skills else None,
@@ -317,6 +330,7 @@ class Agent:
             tools=tool_schemas,
             text_format=Answer if self.answer_as_claims else None,
         )
+        reply.close_message()
         emit(StepFinishedEvent(step_name="model_call"))
 
         usage = response.usage
@@ -328,10 +342,12 @@ class Agent:
             output_tokens=usage.output_tokens if usage else 0,
         )
         if usage:
+            # The total also counts thinking, which the next call does not resend.
+            used = usage.input_tokens + usage.output_tokens
             emit(
                 CustomEvent(
                     name="context_usage",
-                    value={"used": usage.total_tokens, "window": self.llm.token_budget},
+                    value={"used": used, "window": self.llm.token_budget},
                 )
             )
 
@@ -343,8 +359,16 @@ class Agent:
         span.set_attribute(SpanAttributes.LLM_TOKEN_COUNT_TOTAL, prompt + completion)
         return response
 
-    def _read_answer(self, state: RunState, answer: str) -> str:
-        """Return the text the user sees.
+    @staticmethod
+    def _send_text(emit: Emit, text: str) -> None:
+        """Send text that never streamed, such as a refusal, as one message."""
+        reply = ReplyStream(emit)
+        reply.add_chunk(ChatChunk(text=text))
+        reply.close_message()
+
+    @staticmethod
+    def _read_claims(state: RunState, answer: str) -> str:
+        """Return the text of an answer made of claims.
 
         Args:
             state: The current run.
@@ -353,8 +377,6 @@ class Agent:
         Returns:
             The claims' joined text, or the message as is when it is not claims.
         """
-        if not self.answer_as_claims:
-            return answer
         parsed = parse_answer(answer)
         if parsed is None:
             state.append_event("run", "answer_unparsed", text=answer)

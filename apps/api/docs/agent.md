@@ -32,17 +32,20 @@ curl -N localhost:8000/agent -H 'Content-Type: application/json' \
 - Only the last user message is read, because the session keeps the history.
 - The run streams `RUN_STARTED`, then `STEP_STARTED` and `STEP_FINISHED`
   around each model call.
+- Within a step, the model's thought summaries stream as `REASONING_*` and its
+  text as `TEXT_MESSAGE_*`. Text the model writes before a tool call is a
+  message of its own. A guardrail's answer comes as one piece.
 - After each model call, `CUSTOM` `context_usage` carries `{ used, window }`:
-  that call's total tokens and the model's token budget. It drops on the
-  first call after `ContextBudget` summarizes older runs.
+  that call's input and output tokens, without thinking, and the model's token
+  budget. It drops on the first call after `ContextBudget` summarizes older
+  runs.
 - A chat's first run also sends `CUSTOM` `chat_title`, a short title for the
   chat, as soon as the model has written it. If that fails, the run goes on
   without one, and later runs don't try again.
 - Each tool call is `TOOL_CALL_START`, `TOOL_CALL_ARGS` and `TOOL_CALL_END`,
   then `TOOL_CALL_RESULT` once the tool has run.
-- The answer comes as one `TEXT_MESSAGE_*` message.
 - The run ends with `RUN_FINISHED`, which carries the run's token `usage`. A
-  failed run ends with `RUN_ERROR` instead.
+  failed run ends with `RUN_ERROR` instead, and keeps the text sent so far.
 - A chat takes one run at a time. A second run on it gets `409` until the
   first ends, even if the client stopped listening.
 - Browsers may call it only from the origins in `CORS_ORIGINS`.
@@ -59,6 +62,7 @@ curl -N localhost:8000/agent -H 'Content-Type: application/json' \
 2. **Tools.** The two tools in `docs/movie_tools.md`.
 3. **Models.** `LLMService` tries `LLM_CHAIN` in order. A model that is rate
    limited rests for `llm_unavailable_rest_seconds`, and the next one answers.
+   Once a reply has started to stream, a failure ends the run instead.
 4. **Middleware**, cheapest first:
    - `StepBudget` caps the steps of a run.
    - `TieredApproval` blocks or pauses tool calls that match
@@ -81,6 +85,11 @@ Flash models allowed only 20 a day. Google does not publish these numbers;
 check the project's limits at aistudio.google.com/rate-limit.
 
 One question takes about three model calls.
+
+`gemini_thinking_level` in `config.toml` sets how hard the chat's model thinks.
+`gemini-3.5-flash-lite` sends thought summaries only from `medium` up, and
+`gemini-3.1-flash-lite` sent none at `medium`. Every Gemini model in the chain
+must accept a thinking level.
 
 ## Not used by this agent
 

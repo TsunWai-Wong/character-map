@@ -1,10 +1,10 @@
-import { useEffect, useRef } from "react"
+import { useLayoutEffect, useRef } from "react"
 import { Check, Sparkles } from "lucide-react"
 
 import type { ChatMessage } from "./types"
 
-// The conversation, kept scrolled to the newest message. During a run, a
-// status line under it says what the agent is doing.
+// The conversation. It follows the newest text unless the user scrolled up.
+// During a run, a status line under it says what the agent is doing.
 function ChatMessages({
   messages,
   status,
@@ -13,13 +13,24 @@ function ChatMessages({
   status: string | null
 }) {
   const endRef = useRef<HTMLDivElement>(null)
+  const atBottomRef = useRef(true)
 
-  useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: "smooth" })
+  // A layout effect scrolls before onScroll can see the list taller.
+  useLayoutEffect(() => {
+    // Sending a message always returns to the bottom.
+    if (atBottomRef.current || messages.at(-1)?.role === "user")
+      endRef.current?.scrollIntoView()
   }, [messages, status])
 
   return (
-    <div className="flex flex-1 flex-col gap-5 overflow-y-auto px-5 pt-2 pb-5">
+    <div
+      onScroll={({ currentTarget: list }) => {
+        const below = list.scrollHeight - list.scrollTop - list.clientHeight
+        // Close enough counts, within about a line of text.
+        atBottomRef.current = below < 24
+      }}
+      className="flex flex-1 flex-col gap-5 overflow-y-auto px-5 pt-2 pb-5"
+    >
       {messages.map((message) => {
         if (message.role === "user")
           return (
