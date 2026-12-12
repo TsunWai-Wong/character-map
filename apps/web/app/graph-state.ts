@@ -1,5 +1,5 @@
 import type { Context, JsonPatchOperation } from "@ag-ui/client"
-import type { ReactFlowInstance } from "@xyflow/react"
+import type { Edge, ReactFlowInstance } from "@xyflow/react"
 
 import type { CharacterNodeType, GraphState, Relation, Vector } from "./types"
 import { FIT_VIEW_OPTIONS } from "./zoom-bar"
@@ -12,18 +12,14 @@ const COLUMN_WIDTH = 320
 const ROW_HEIGHT = 240
 
 // The board as the agent sees it, without positions.
-function readGraph(flow: Flow): GraphState {
+function readGraph(nodes: CharacterNodeType[], edges: Edge[]): GraphState {
   return {
-    characters: Object.fromEntries(
-      flow.getNodes().map((node) => [node.id, node.data])
-    ),
+    characters: Object.fromEntries(nodes.map((node) => [node.id, node.data])),
     relations: Object.fromEntries(
-      flow
-        .getEdges()
-        .map(({ id, source, target, label }) => [
-          id,
-          { source, target, label: label as string | undefined },
-        ])
+      edges.map(({ id, source, target, label }) => [
+        id,
+        { source, target, label: label as string | undefined },
+      ])
     ),
   }
 }
@@ -67,7 +63,7 @@ function applyEdit(
   changes: JsonPatchOperation[],
   nextPosition: () => Vector
 ) {
-  const board = readGraph(flow)
+  const board = readGraph(flow.getNodes(), flow.getEdges())
   const isUserEdited = ({ op, path }: JsonPatchOperation) => {
     const [, kind, id = "", field] = path.split("/")
     const key = kind as keyof GraphState
@@ -96,8 +92,12 @@ function applyChange(
   const isCharacter = kind === "characters"
 
   if (change.op === "remove") {
-    // Removing a card also removes its relations.
-    flow.deleteElements(isCharacter ? { nodes: [{ id }] } : { edges: [{ id }] })
+    // Removing a card also removes its relations. deleteElements would finish
+    // too late for the history to see this as the agent's edit.
+    flow.setNodes((nodes) => nodes.filter((node) => node.id !== id))
+    flow.setEdges((edges) =>
+      edges.filter((edge) => ![edge.id, edge.source, edge.target].includes(id))
+    )
   } else if (change.op === "add") {
     if (field && isCharacter) flow.updateNodeData(id, { [field]: change.value })
     else if (field) flow.updateEdge(id, { [field]: change.value })

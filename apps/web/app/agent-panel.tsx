@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useTransition } from "react"
+import { useState, useTransition, type RefObject } from "react"
 import { flushSync } from "react-dom"
 import { HttpAgent, type ResumeEntry } from "@ag-ui/client"
 import { useReactFlow } from "@xyflow/react"
@@ -13,6 +13,7 @@ import { AgentComposer, FADE_IN, FADE_OUT } from "./agent-composer"
 import { ChatMessages } from "./chat-messages"
 import { applyEdit, placeBelow, readGraph, readSelection } from "./graph-state"
 import type {
+  BoardHistory,
   CharacterNodeType,
   ChatMessage,
   ContextUsage,
@@ -27,7 +28,13 @@ const FAILED = "The agent couldn't answer. Try again."
 // The chat panel on the right. Its top bar can minimize it: the panel shrinks
 // into its corner, leaving just the toggle, while the message box floats to the
 // bottom centre (see agent-composer.tsx). Sending a message opens it again.
-function AgentPanel({ suggestedQueries }: { suggestedQueries: string[] }) {
+function AgentPanel({
+  suggestedQueries,
+  historyRef,
+}: {
+  suggestedQueries: string[]
+  historyRef: RefObject<BoardHistory>
+}) {
   // One agent per chat. Its thread id is the chat's session on the server.
   const [agent] = useState(() => new HttpAgent({ url: AGENT_URL }))
   const flow = useReactFlow<CharacterNodeType>()
@@ -80,7 +87,11 @@ function AgentPanel({ suggestedQueries }: { suggestedQueries: string[] }) {
       ...answer,
     }))
     setToRemove([])
-    agent.setState(readGraph(flow))
+    agent.setState(readGraph(flow.getNodes(), flow.getEdges()))
+    const history = historyRef.current
+    const edits = history.edits
+    history.edits = []
+    let wereEditsRead = false
     const nextPosition = placeBelow(flow.getNodes())
     const workId = crypto.randomUUID()
     setMessages((current) => [
@@ -101,9 +112,12 @@ function AgentPanel({ suggestedQueries }: { suggestedQueries: string[] }) {
     startTransition(async () => {
       try {
         await agent.runAgent(
-          { context: readSelection(flow), resume },
+          { context: readSelection(flow), resume, forwardedProps: { edits } },
           {
-            onStepStartedEvent: () => show(thinkingStep()),
+            onStepStartedEvent: () => {
+              wereEditsRead = true
+              show(thinkingStep())
+            },
             // The buffer holds the thoughts before this event.
             onReasoningMessageContentEvent: ({
               event,
@@ -126,9 +140,11 @@ function AgentPanel({ suggestedQueries }: { suggestedQueries: string[] }) {
                 startStep("board", "Updating the board", "Updated the board")
               )
               // Draw now, so the next change finds the cards this one adds.
+              history.by = "agent"
               flushSync(() =>
                 applyEdit(flow, state as GraphState, event.delta, nextPosition)
               )
+              history.by = "user"
             },
             onCustomEvent: ({ event }) => {
               if (event.name === "chat_title") setTitle(event.value as string)
@@ -154,6 +170,9 @@ function AgentPanel({ suggestedQueries }: { suggestedQueries: string[] }) {
         // The request or its stream failed. A RUN_ERROR comes as an event.
         add("agent", FAILED)
       }
+      // The run failed early, or only removed or kept characters, so the model
+      // has not seen these. The next message sends them again.
+      if (!wereEditsRead) history.edits.unshift(...edits)
       updateSteps((steps) =>
         dropThinking(steps).map((step) =>
           step.status === "active" ? { ...step, status: outcome } : step
