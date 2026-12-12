@@ -73,6 +73,8 @@ class UiStream:
         self._answer_json = ""
         self._sent = ""
         self._blocks_done = 0
+        # Whether a removal is on hold. Every block after it waits too.
+        self._is_holding = False
 
     def send_event(self, event: RunEvent) -> None:
         """Send one event of the run."""
@@ -128,11 +130,20 @@ class UiStream:
             self._send(StateDeltaEvent.model_validate({"delta": changes}))
 
     def answer_held(self, approved: bool) -> None:
-        """Apply the blocks the run held, or skip them if the user said no."""
+        """Apply the blocks the run held, in order.
+
+        Args:
+            approved: Whether to apply the removals too, or skip them.
+        """
         answer = "human_approved" if approved else "human_denied"
         for held in self._run.list_events("block_held"):
             self._run.append_event("on_resume", answer, key=held.key)
             self._apply_block(held.data["block"])
+
+    def drop_held(self) -> None:
+        """Skip all the blocks the run held, because the user moved on."""
+        for held in self._run.list_events("block_held"):
+            self._record_skip(held.data["block"], "A human declined this.")
 
     def _apply_blocks(self, blocks: list[JsonObject]) -> None:
         """Apply the complete blocks that are not done yet, one event each.
@@ -148,7 +159,7 @@ class UiStream:
         """Apply one complete block, hold it for the user, or skip it."""
         try:
             [block] = BlockAnswer.model_validate({"blocks": [raw]}).blocks
-            if isinstance(block, MessageBlock) or self._hold_removal(block):
+            if isinstance(block, MessageBlock) or self._hold_block(block):
                 return
             changes = apply_block(self._graph, block)
         except ValidationError:
@@ -159,11 +170,11 @@ class UiStream:
             if changes:
                 self._send(StateDeltaEvent.model_validate({"delta": changes}))
 
-    def _hold_removal(self, block: GraphBlock) -> bool:
-        """Check a removal like a tool call, and hold it if the user must approve.
+    def _hold_block(self, block: GraphBlock) -> bool:
+        """Hold a removal the user must approve, and every block after it.
 
         Args:
-            block: The block to check. Only removals of characters are held.
+            block: The block. A removal of a character is checked like a tool call.
 
         Returns:
             Whether the block is on hold.
@@ -172,7 +183,9 @@ class UiStream:
             BlockSkipped: The character is unknown, or the removal was denied.
         """
         if not isinstance(block, RemoveCharacter):
-            return False
+            if self._is_holding:
+                self._run.append_event("answer", "block_held", block=block.model_dump())
+            return self._is_holding
         block.id = get_character_id(self._graph, block.id)
         call = ToolCall(id=block.id, name=block.type, arguments={"id": block.id})
         decision = self._agent.middleware.consult_seam("before_tool", self._run, call)
@@ -180,6 +193,7 @@ class UiStream:
             raise BlockSkipped(decision.reason)
         if not isinstance(decision, Pause):
             return False
+        self._is_holding = True
         self._run.append_event(
             "answer", "block_held", key=decision.key, block=block.model_dump()
         )

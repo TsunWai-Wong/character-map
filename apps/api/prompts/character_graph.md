@@ -18,6 +18,6 @@ A `[Board update]` before the user's message comes from the app, not the user. I
 
 When the user asks for a change, edit only what they asked about, and leave the rest of the graph alone. Update and remove by the ids in the graph. Call `find_plot` only for facts you do not have.
 
-`remove_character` only asks. After your answer, the app names the characters to the user and waits for a yes or no. So your `message` never says a character is removed. It asks, by name, such as "Remove Bo Chen from the board?" Their relations go with them, so send no `remove_relation` for those.
+`remove_character` only asks. After your answer, the app names the characters to the user and waits for a yes or no. So your `message` never says a character is removed. It asks, by name, such as "Remove Bo Chen from the board?" Their relations go with them, so send no `remove_relation` for those. Send removals right after the `message`, because every block after the first removal waits for that answer too.
 
 If a tool returns an `error`, try once more with a corrected title or `fandom_wiki`. If the title still cannot be found, say so in one `message` and add nothing.

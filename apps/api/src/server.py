@@ -206,7 +206,7 @@ def _stream_run(
     end: BaseEvent
     try:
         graph = GraphState.model_validate(run.state or {})
-        if _answer_interrupts(agent, session, run, graph, emit):
+        if _answer_interrupts(agent, photos, session, run, graph, emit):
             end = RunFinishedEvent(thread_id=run.thread_id, run_id=run.run_id)
         else:
             state = _ask_agent(agent, photos, session, run, question, graph, emit)
@@ -230,21 +230,24 @@ def _stream_run(
 
 def _answer_interrupts(
     agent: Agent,
+    photos: CharacterService,
     session: Session,
     run: RunAgentInput,
     graph: GraphState,
     emit: Callable[[BaseEvent], None],
 ) -> bool:
-    """Apply or skip the removals that an earlier run asked the user about.
+    """Apply the blocks on hold since an earlier run asked about its removals.
 
-    A new message cancels the question, which counts as a no.
+    A no skips only the removals. A new message cancels the question, which
+    skips every block.
 
     Args:
         agent: The agent.
-        session: The chat's session. Its log has the removals on hold.
+        photos: Finds the photos of the characters that were on hold.
+        session: The chat's session. Its log has the blocks on hold.
         run: The run's input. Each interrupt's id is the run that asked.
         graph: The graph on the board now.
-        emit: Receives each removal.
+        emit: Receives each change.
 
     Returns:
         Whether the user answered. Such a run makes no model call.
@@ -255,9 +258,15 @@ def _answer_interrupts(
     answers = run.resume or []
     for answer in answers:
         asked = RunState(answer.interrupt_id, task="", event_store=session.event_store)
-        if answer.status == "resolved" and not asked.has_event("block_held"):
+        stream = UiStream(emit, agent, asked, graph)
+        if answer.status == "cancelled":
+            stream.drop_held()
+            continue
+        if not asked.has_event("block_held"):
             raise LookupError(f"Run {asked.run_id} holds no removals.")
-        UiStream(emit, agent, asked, graph).answer_held(answer.payload is True)
+        known = set(graph.characters)
+        stream.answer_held(answer.payload is True)
+        _add_photos(photos, asked, graph, known, stream)
     return any(answer.status == "resolved" for answer in answers)
 
 
@@ -314,7 +323,8 @@ def _build_interrupt(
     Returns:
         One interrupt that names them all. None if nothing is on hold.
     """
-    held = dict.fromkeys(e.data["block"]["id"] for e in state.list_events("block_held"))
+    blocks = [event.data["block"] for event in state.list_events("block_held")]
+    held = dict.fromkeys(b["id"] for b in blocks if b["type"] == "remove_character")
     if not held:
         return None
     names = [graph.characters[id_].name or "unnamed" for id_ in held]
@@ -353,7 +363,7 @@ def _write_note(session: Session, run: RunAgentInput, graph: GraphState) -> str:
         ]
         for heading, lines in (
             ("Your last answer", describe_changes(before, after) + skipped),
-            ("Since then, the user", describe_changes(after, graph)),
+            ("Since then, the user made or approved", describe_changes(after, graph)),
         ):
             if lines:
                 parts.append("\n- ".join([f"{heading}:", *lines]))

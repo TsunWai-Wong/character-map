@@ -369,7 +369,7 @@ def test_note_tells_what_changed_since_the_last_answer(
         "Your last answer:\n"
         "- added Hank (no role)\n"
         f"- skipped {skipped}: No character 'gus' in the graph.\n"
-        "Since then, the user:\n"
+        "Since then, the user made or approved:\n"
         "- changed Walter (no role) to Heisenberg (no role)\n"
         "- removed Hank (no role)",
         question,
@@ -447,7 +447,8 @@ def test_approved_removal_needs_no_model_call(monkeypatch: pytest.MonkeyPatch) -
     assert len(prompts) == 1
 
     _stream_run(client, state={"characters": {"w1": {"name": "Walter"}}})
-    assert "Since then, the user:\n- removed Hank (no role)" in prompts[1][-2]
+    note = "Since then, the user made or approved:\n- removed Hank (no role)"
+    assert note in prompts[1][-2]
 
 
 @pytest.mark.parametrize(
@@ -471,6 +472,55 @@ def test_denied_removal_changes_nothing(
     if model_calls == 1:
         _stream_run(client, state=HANK_AND_WALTER)
     assert "'id': 'h1'}: A human declined this." in prompts[1][-2]
+
+
+@pytest.mark.parametrize(
+    ("answer", "changes"),
+    [
+        (
+            {"status": "resolved", "payload": True},
+            ["remove /characters/h1", "add /characters/hank", "add /characters/jonas"],
+        ),
+        ({"status": "resolved", "payload": False}, ["add /characters/jonas"]),
+        ({"status": "cancelled"}, []),
+    ],
+)
+def test_blocks_after_a_removal_wait_for_the_answer(
+    monkeypatch: pytest.MonkeyPatch, answer: dict[str, Any], changes: list[str]
+) -> None:
+    """A yes replaces the cards, a no only adds, and a new message drops it all."""
+    arguments = {"title": "Dark", "kind": "series"}
+    find_plot = ToolCall(id="call-1", name="find_plot", arguments=arguments)
+    remove_hank = {"type": "remove_character", "id": "h1"}
+    adds = [{"type": "add_character", "name": name} for name in ("Hank", "Jonas")]
+    replies = [
+        ChatResponse(tool_calls=[find_plot]),
+        ChatResponse(text=write_answer("Remove Hank?", remove_hank, *adds)),
+        ChatResponse(text=write_answer("Ok.")),
+    ]
+    client = _serve_answers(monkeypatch, replies)
+    state = {"characters": {"h1": {"name": "Hank"}}}
+
+    asked = _stream_run(client, state=state)
+    [interrupt] = asked[-1]["outcome"]["interrupts"]
+    resume = [{"interruptId": interrupt["id"], **answer}]
+    events = _stream_run(client, state=state, resume=resume)
+
+    assert "STATE_DELTA" not in [event["type"] for event in asked]
+    assert interrupt["metadata"] == {"names": ["Hank"]}
+    sent = [
+        change
+        for event in events
+        if event["type"] == "STATE_DELTA"
+        for change in event["delta"]
+    ]
+    photos = [change["value"] for change in sent if change["path"].endswith("/image")]
+    assert photos == (["Jonas.png"] if changes else [])
+    assert [
+        f"{change['op']} {change['path'].split('-')[0]}"
+        for change in sent
+        if not change["path"].endswith("/image")
+    ] == changes
 
 
 def test_answer_to_a_lost_question_fails(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -103,17 +103,19 @@ def test_bad_blocks_are_skipped_and_recorded() -> None:
 
 
 def test_removal_waits_for_the_user() -> None:
-    """A removal changes nothing yet. One of an unknown character is skipped."""
+    """A removal changes nothing yet, and neither does any block after it."""
     graph = GraphState(characters={"w1": Character(name="Walter")})
     remove_walter = {"type": "remove_character", "id": "Walter"}
     remove_gus = {"type": "remove_character", "id": "gus"}
 
     sent, run = _stream(write_answer(remove_walter, remove_gus, JESSE), graph=graph)
 
-    assert sent == ["add /characters/jesse"]
-    assert "w1" in graph.characters
-    [held] = run.list_events("block_held")
-    assert held.data["block"] == {"type": "remove_character", "id": "w1"}
+    assert sent == []
+    assert list(graph.characters) == ["w1"]
+    assert [event.data["block"] for event in run.list_events("block_held")] == [
+        {"type": "remove_character", "id": "w1"},
+        {**JESSE, "role": None},
+    ]
     assert _list_skips(run) == [
         ("remove_character", "No character 'gus' in the graph.")
     ]
