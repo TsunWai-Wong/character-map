@@ -1,4 +1,7 @@
+import { useState } from "react"
 import { BookOpen, CircleCheck, CircleX, Workflow, Wrench } from "lucide-react"
+
+import { cn } from "@workspace/ui/lib/utils"
 
 import type { Step } from "./types"
 import "./step-icon.css"
@@ -6,7 +9,24 @@ import "./step-icon.css"
 // The icon of a step in the work log. While the step is active, each kind has
 // its own icon and movement (see step-icon.css).
 function StepIcon({ kind, status }: Pick<Step, "kind" | "status">) {
-  if (status === "done") return <CircleCheck className="step-done size-4" />
+  // Steps that were already done, such as when the log is opened, stay still.
+  const [wasDone] = useState(status === "done")
+  if (status === "done")
+    return (
+      <CircleCheck
+        className={cn("size-4 overflow-visible", !wasDone && "step-done")}
+      >
+        {/* Eight sparks around the circle, hidden at rest. */}
+        <circle
+          cx={12}
+          cy={12}
+          r={12}
+          pathLength={8}
+          strokeDasharray="0 1"
+          opacity={0}
+        />
+      </CircleCheck>
+    )
   if (status === "failed") return <CircleX className="size-4" />
   if (kind === "thinking") return <ThinkingIcon />
   if (kind === "board") return <Workflow className="step-board size-4" />
