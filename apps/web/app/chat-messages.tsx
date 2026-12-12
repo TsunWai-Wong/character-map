@@ -1,32 +1,35 @@
 import { useLayoutEffect, useRef } from "react"
-import { Check, Sparkles } from "lucide-react"
+import { Sparkles } from "lucide-react"
 
 import { ApprovalBox } from "./approval-box"
 import type { ChatMessage } from "./types"
+import { WorkLog } from "./work-log"
 
 // The conversation. It follows the newest text unless the user scrolled up.
-// During a run, a status line under it says what the agent is doing. After one,
-// a box below may ask about the characters the agent wants to remove.
+// After a run, a box below may ask about the characters the agent wants to
+// remove.
 function ChatMessages({
   messages,
-  status,
   toRemove,
   onAnswerRemoval,
 }: {
   messages: ChatMessage[]
-  status: string | null
   toRemove: string[]
   onAnswerRemoval: (approved: boolean) => void
 }) {
   const endRef = useRef<HTMLDivElement>(null)
   const atBottomRef = useRef(true)
 
+  // Sending a message always returns to the bottom.
+  const sentCount = messages.filter(({ role }) => role === "user").length
+  useLayoutEffect(() => {
+    atBottomRef.current = true
+  }, [sentCount])
+
   // A layout effect scrolls before onScroll can see the list taller.
   useLayoutEffect(() => {
-    // Sending a message always returns to the bottom.
-    if (atBottomRef.current || messages.at(-1)?.role === "user")
-      endRef.current?.scrollIntoView()
-  }, [messages, status, toRemove])
+    if (atBottomRef.current) endRef.current?.scrollIntoView()
+  }, [messages, toRemove])
 
   return (
     <>
@@ -48,16 +51,8 @@ function ChatMessages({
                 {message.text}
               </p>
             )
-          if (message.role === "step")
-            return (
-              <p
-                key={message.id}
-                className="flex items-center gap-1.5 pl-10 text-xs text-am-secondary-label"
-              >
-                <Check className="size-3.5 shrink-0" strokeWidth={2.2} />
-                {message.text}
-              </p>
-            )
+          if (message.role === "work")
+            return <WorkLog key={message.id} steps={message.steps} />
           return (
             <div key={message.id} className="flex gap-3">
               <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-am-fill">
@@ -69,9 +64,6 @@ function ChatMessages({
             </div>
           )
         })}
-        {status && (
-          <p className="pl-10 text-sm text-am-secondary-label">{status}</p>
-        )}
         <div ref={endRef} />
       </div>
       {toRemove.length > 0 && (

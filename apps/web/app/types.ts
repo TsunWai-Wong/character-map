@@ -22,13 +22,20 @@ export type GraphState = {
 
 export type CharacterNodeType = Node<Character, "character">
 
-// A line in the chat. A step is a tool call the agent finished, such as
-// "Read the plot of Dark".
-export type ChatMessage = {
+// One thing the agent does during a run. `doing` describes it until it is done,
+// such as "Reading the plot of Dark", and `done` after, "Read the plot of Dark".
+export type Step = {
   id: string
-  role: "user" | "agent" | "step"
-  text: string
+  kind: "thinking" | "plot" | "tool" | "board"
+  status: "active" | "done" | "failed"
+  doing: string
+  done: string
 }
+
+// An entry in the chat. Each run has one work log, above the agent's reply.
+export type ChatMessage =
+  | { id: string; role: "user" | "agent"; text: string }
+  | { id: string; role: "work"; steps: Step[] }
 
 // The `context_usage` event after each model call: that call's total tokens
 // and the model's token budget.

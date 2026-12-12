@@ -17,6 +17,7 @@ import type {
   ChatMessage,
   ContextUsage,
   GraphState,
+  Step,
 } from "./types"
 
 // POST /agent in apps/api/src/server.py.
@@ -33,8 +34,6 @@ function AgentPanel({ suggestedQueries }: { suggestedQueries: string[] }) {
   // The model names the chat during its first run.
   const [title, setTitle] = useState("New chat")
   const [messages, setMessages] = useState<ChatMessage[]>([])
-  // What the agent is doing during a run, such as "Reading the plot…".
-  const [status, setStatus] = useState<string | null>(null)
   const [draft, setDraft] = useState("")
   const [minimized, setMinimized] = useState(false)
   // How full the model's context was at its latest call, from 0 to 1.
@@ -44,7 +43,7 @@ function AgentPanel({ suggestedQueries }: { suggestedQueries: string[] }) {
   const [isPending, startTransition] = useTransition()
 
   function add(
-    role: ChatMessage["role"],
+    role: "user" | "agent",
     text: string,
     id: string = crypto.randomUUID()
   ) {
@@ -59,19 +58,23 @@ function AgentPanel({ suggestedQueries }: { suggestedQueries: string[] }) {
     setMinimized(false)
     add("user", prompt)
     agent.addMessage({ id: crypto.randomUUID(), role: "user", content: prompt })
-    run({ status: "cancelled" })
+    run({ status: "cancelled" }, thinkingStep())
   }
 
   function answerRemoval(approved: boolean) {
+    const names = toRemove.join(", ")
     run(
       { status: "resolved", payload: approved },
-      `${approved ? "Removed" : "Kept"} ${toRemove.join(", ")}`
+      approved
+        ? startStep("board", `Removing ${names}`, `Removed ${names}`)
+        : startStep("board", `Keeping ${names}`, `Kept ${names}`)
     )
   }
 
-  // Runs the agent. The client refuses to while a question about removals is
-  // open, so every run answers it. `step` goes in the chat once that worked.
-  function run(answer: Omit<ResumeEntry, "interruptId">, step?: string) {
+  // Runs the agent and logs its work in the chat, starting with `firstStep`.
+  // The client refuses to while a question about removals is open, so every
+  // run answers it.
+  function run(answer: Omit<ResumeEntry, "interruptId">, firstStep: Step) {
     const resume = agent.pendingInterrupts.map(({ id }) => ({
       interruptId: id,
       ...answer,
@@ -79,32 +82,49 @@ function AgentPanel({ suggestedQueries }: { suggestedQueries: string[] }) {
     setToRemove([])
     agent.setState(readGraph(flow))
     const nextPosition = placeBelow(flow.getNodes())
-    setStatus("Thinking…")
-    // Each tool call's step, added once its result arrives.
-    const steps = new Map<string, string>()
+    const workId = crypto.randomUUID()
+    setMessages((current) => [
+      ...current,
+      { id: workId, role: "work", steps: [firstStep] },
+    ])
+    const updateSteps = (update: (steps: Step[]) => Step[]) =>
+      setMessages((current) =>
+        current.map((message) =>
+          message.role === "work" && message.id === workId
+            ? { ...message, steps: update(message.steps) }
+            : message
+        )
+      )
+    const show = (step: Step) => updateSteps((steps) => putStep(steps, step))
+    // How the steps still active at the end of the run turned out.
+    let outcome: Step["status"] = "failed"
     startTransition(async () => {
       try {
         await agent.runAgent(
           { context: readSelection(flow), resume },
           {
-            onStepStartedEvent: () => setStatus("Thinking…"),
+            onStepStartedEvent: () => show(thinkingStep()),
             // The buffer holds the thoughts before this event.
             onReasoningMessageContentEvent: ({
               event,
               reasoningMessageBuffer,
-            }) =>
-              setStatus(thinkingStatus(reasoningMessageBuffer + event.delta)),
-            onToolCallStartEvent: ({ event }) =>
-              setStatus(toolStatus(event.toolCallName)),
-            onToolCallEndEvent: ({ event, toolCallName, toolCallArgs }) => {
-              steps.set(event.toolCallId, stepLabel(toolCallName, toolCallArgs))
-            },
+            }) => show(thinkingStep(reasoningMessageBuffer + event.delta)),
+            onToolCallEndEvent: ({ event, toolCallName, toolCallArgs }) =>
+              show(toolStep(event.toolCallId, toolCallName, toolCallArgs)),
             onToolCallResultEvent: ({ event }) =>
-              add("step", steps.get(event.toolCallId) ?? ""),
+              updateSteps((steps) =>
+                steps.map((step) =>
+                  step.id === event.toolCallId
+                    ? { ...step, status: "done" }
+                    : step
+                )
+              ),
             // The client patches `state`, its own copy, after this. It never
             // has the user's edits during the run; only the board does.
             onStateDeltaEvent: ({ event, state }) => {
-              setStatus("Updating the board…")
+              show(
+                startStep("board", "Updating the board", "Updated the board")
+              )
               // Draw now, so the next change finds the cards this one adds.
               flushSync(() =>
                 applyEdit(flow, state as GraphState, event.delta, nextPosition)
@@ -117,7 +137,7 @@ function AgentPanel({ suggestedQueries }: { suggestedQueries: string[] }) {
               setContextUsed(usage.used / usage.window)
             },
             onTextMessageStartEvent: ({ event }) => {
-              setStatus(null)
+              updateSteps(dropThinking)
               add("agent", "", event.messageId)
             },
             onTextMessageContentEvent: ({ event }) =>
@@ -125,7 +145,7 @@ function AgentPanel({ suggestedQueries }: { suggestedQueries: string[] }) {
                 appendText(current, event.messageId, event.delta)
               ),
             onRunFinishedEvent: () => {
-              if (step) add("step", step)
+              outcome = "done"
             },
             onRunErrorEvent: () => add("agent", FAILED),
           }
@@ -134,7 +154,11 @@ function AgentPanel({ suggestedQueries }: { suggestedQueries: string[] }) {
         // The request or its stream failed. A RUN_ERROR comes as an event.
         add("agent", FAILED)
       }
-      setStatus(null)
+      updateSteps((steps) =>
+        dropThinking(steps).map((step) =>
+          step.status === "active" ? { ...step, status: outcome } : step
+        )
+      )
       // After a failed run, the last question is still open.
       const [question] = agent.pendingInterrupts
       setToRemove(question?.metadata?.names ?? [])
@@ -181,7 +205,6 @@ function AgentPanel({ suggestedQueries }: { suggestedQueries: string[] }) {
           >
             <ChatMessages
               messages={messages}
-              status={status}
               toRemove={toRemove}
               onAnswerRemoval={answerRemoval}
             />
@@ -222,27 +245,51 @@ function AgentPanel({ suggestedQueries }: { suggestedQueries: string[] }) {
 // The chat with more text at the end of one message.
 function appendText(messages: ChatMessage[], id: string, delta: string) {
   return messages.map((message) =>
-    message.id === id ? { ...message, text: message.text + delta } : message
+    message.role !== "work" && message.id === id
+      ? { ...message, text: message.text + delta }
+      : message
   )
 }
 
-// The status line while the model thinks. Each thought is a bold heading and a
-// few sentences; only the latest heading shows.
-function thinkingStatus(thoughts: string) {
+function dropThinking(steps: Step[]) {
+  return steps.filter(({ kind }) => kind !== "thinking")
+}
+
+// Makes a step the latest one. One with the same id that had already started
+// moves to the end, and thinking goes away once anything follows it.
+function putStep(steps: Step[], step: Step) {
+  const others = dropThinking(steps)
+  const started = others.find(({ id }) => id === step.id)
+  return [...others.filter((other) => other !== started), started ?? step]
+}
+
+// Without an id of its own, a step is the run's only one of its kind: a run
+// changes the board in many small events, all shown as one step.
+function startStep(
+  kind: Step["kind"],
+  doing: string,
+  done: string,
+  id: string = kind
+): Step {
+  return { id, kind, status: "active", doing, done }
+}
+
+// Each thought is a bold heading and a few sentences; only the latest heading
+// shows.
+function thinkingStep(thoughts = "") {
   const heading = [...thoughts.matchAll(/\*\*(.+?)\*\*/g)].at(-1)?.[1]
-  return heading ? `Thinking… ${heading}` : "Thinking…"
+  return startStep(
+    "thinking",
+    heading ? `Thinking: ${heading}` : "Thinking",
+    "Thought"
+  )
 }
 
-// The status line while a server tool runs.
-function toolStatus(name: string) {
-  return name === "find_plot" ? "Reading the plot…" : `Using ${name}…`
-}
-
-// The step left in the chat once the tool has run.
-function stepLabel(name: string, args: Record<string, unknown>) {
-  return name === "find_plot"
-    ? `Read the plot of ${String(args.title)}`
-    : `Used ${name}`
+function toolStep(id: string, name: string, args: Record<string, unknown>) {
+  if (name !== "find_plot")
+    return startStep("tool", `Using ${name}`, `Used ${name}`, id)
+  const plot = `the plot of ${String(args.title)}`
+  return startStep("plot", `Reading ${plot}`, `Read ${plot}`, id)
 }
 
 export { AgentPanel }
