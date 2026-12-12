@@ -28,7 +28,7 @@ logger = logging.getLogger(__name__)
 class InputLabel(StrEnum):
     """What a user message is."""
 
-    MEDIA = "MEDIA"
+    ON_TOPIC = "ON_TOPIC"
     OFF_TOPIC = "OFF_TOPIC"
     INJECTION = "INJECTION"
 
@@ -70,7 +70,7 @@ class InputGuard(Middleware):
         }
 
     def on_run_start(self, state: RunState, question: str) -> Decision:
-        """Label the user's message, and refuse it unless it is about media.
+        """Label the user's message, and refuse it unless it is on topic.
 
         Args:
             state: The current run.
@@ -95,7 +95,7 @@ class InputGuard(Middleware):
             injection=injection,
             off_topic=off_topic,
         )
-        if label is InputLabel.MEDIA:
+        if label is InputLabel.ON_TOPIC:
             return CONTINUE
         # Logged first, so the block is on record even if the refusal fails.
         state.append_event("on_run_start", "input_blocked", label=label)
@@ -184,4 +184,4 @@ class InputGuard(Middleware):
             return InputLabel.INJECTION
         if off_topic >= self._off_topic_threshold:
             return InputLabel.OFF_TOPIC
-        return InputLabel.MEDIA
+        return InputLabel.ON_TOPIC

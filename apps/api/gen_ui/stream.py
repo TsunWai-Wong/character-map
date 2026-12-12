@@ -1,0 +1,132 @@
+"""Turn a run's events into the AG-UI events the chat panel reads."""
+
+import json
+import uuid
+from collections.abc import Callable
+
+from ag_ui.core import (
+    BaseEvent,
+    CustomEvent,
+    ReasoningEndEvent,
+    ReasoningMessageContentEvent,
+    ReasoningMessageEndEvent,
+    ReasoningMessageStartEvent,
+    ReasoningStartEvent,
+    StepFinishedEvent,
+    StepStartedEvent,
+    TextMessageContentEvent,
+    TextMessageEndEvent,
+    TextMessageStartEvent,
+    ToolCallArgsEvent,
+    ToolCallEndEvent,
+    ToolCallResultEvent,
+    ToolCallStartEvent,
+)
+
+from agent.agent import ModelCallStarted, RunEvent
+from agent.llm_service import LLMService
+from agent.providers import ChatChunk, ChatResponse, ToolCall, ToolResult, Usage
+
+
+class UiStream:
+    """Sends one run to the panel. Only one message is open at a time."""
+
+    def __init__(self, send: Callable[[BaseEvent], None], llm: LLMService) -> None:
+        """Start with no open message.
+
+        Args:
+            send: Receives the AG-UI events.
+            llm: The model service, for the size of the context window.
+        """
+        self._send = send
+        self._llm = llm
+        self._message_id = ""
+        # What the open message holds. None means no message is open.
+        self._is_thought: bool | None = None
+        # The reply text sent since the latest model call started.
+        self._sent = ""
+
+    def send_event(self, event: RunEvent) -> None:
+        """Send one event of the run."""
+        match event:
+            case ModelCallStarted():
+                self._sent = ""
+                self._send(StepStartedEvent(step_name="model_call"))
+            case ChatChunk():
+                self._send_chunk(event.text, event.is_thought)
+            case ChatResponse():
+                self._close_message()
+                self._send(StepFinishedEvent(step_name="model_call"))
+                if event.usage:
+                    self._send_context_usage(event.usage)
+            case ToolCall():
+                self._send_tool_call(event)
+            case ToolResult():
+                self._send(
+                    ToolCallResultEvent(
+                        message_id=uuid.uuid4().hex,
+                        tool_call_id=event.call_id,
+                        content=event.output,
+                    )
+                )
+
+    def send_answer(self, answer: str) -> None:
+        """Send the run's answer if it never streamed, such as a refusal."""
+        if answer and answer != self._sent:
+            self._send_chunk(answer, is_thought=False)
+            self._close_message()
+
+    def _send_chunk(self, text: str, is_thought: bool) -> None:
+        """Send text, in a new message if it switches to or from thoughts."""
+        if is_thought != self._is_thought:
+            self._close_message()
+            self._open_message(is_thought)
+        if is_thought:
+            self._send(
+                ReasoningMessageContentEvent(message_id=self._message_id, delta=text)
+            )
+        else:
+            self._sent += text
+            self._send(TextMessageContentEvent(message_id=self._message_id, delta=text))
+
+    def _open_message(self, is_thought: bool) -> None:
+        """Start a message of thoughts or of reply text."""
+        self._is_thought = is_thought
+        self._message_id = uuid.uuid4().hex
+        if is_thought:
+            self._send(ReasoningStartEvent(message_id=self._message_id))
+            self._send(ReasoningMessageStartEvent(message_id=self._message_id))
+        else:
+            self._send(
+                TextMessageStartEvent(message_id=self._message_id, role="assistant")
+            )
+
+    def _close_message(self) -> None:
+        """End the open message, if any. Clients need this before the run ends."""
+        if self._is_thought is None:
+            return
+        if self._is_thought:
+            self._send(ReasoningMessageEndEvent(message_id=self._message_id))
+            self._send(ReasoningEndEvent(message_id=self._message_id))
+        else:
+            self._send(TextMessageEndEvent(message_id=self._message_id))
+        self._is_thought = None
+
+    def _send_context_usage(self, usage: Usage) -> None:
+        """Send how much of the context window the latest call used."""
+        # The total also counts thinking, which the next call does not resend.
+        used = usage.input_tokens + usage.output_tokens
+        self._send(
+            CustomEvent(
+                name="context_usage",
+                value={"used": used, "window": self._llm.token_budget},
+            )
+        )
+
+    def _send_tool_call(self, call: ToolCall) -> None:
+        """Send a tool call, whole."""
+        self._send(ToolCallStartEvent(tool_call_id=call.id, tool_call_name=call.name))
+        self._send(
+            ToolCallArgsEvent(tool_call_id=call.id, delta=json.dumps(call.arguments))
+        )
+        self._send(ToolCallEndEvent(tool_call_id=call.id))

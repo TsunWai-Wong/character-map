@@ -3,21 +3,11 @@
 from __future__ import annotations
 
 import json
-import uuid
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from ag_ui.core import (
-    BaseEvent,
-    CustomEvent,
-    StepFinishedEvent,
-    StepStartedEvent,
-    ToolCallArgsEvent,
-    ToolCallEndEvent,
-    ToolCallResultEvent,
-    ToolCallStartEvent,
-)
 from openinference.semconv.trace import SpanAttributes
 from opentelemetry import context as otel_context
 
@@ -44,7 +34,6 @@ from .middleware import (
 from .monitoring import get_tracer
 from .providers import ChatChunk, ChatResponse, Message, ToolCall, ToolResult
 from .skills import SkillRegistry
-from .streaming import ReplyStream
 from .tool_registry import ToolRegistry, ToolSchema
 
 if TYPE_CHECKING:
@@ -56,10 +45,17 @@ if TYPE_CHECKING:
 
 tracer = get_tracer(__name__)
 
-Emit = Callable[[BaseEvent], None]
+
+@dataclass(frozen=True)
+class ModelCallStarted:
+    """The loop is about to call the model. The call ends with a ChatResponse."""
 
 
-def _drop_event(event: BaseEvent) -> None:
+RunEvent = ModelCallStarted | ChatChunk | ChatResponse | ToolCall | ToolResult
+Emit = Callable[[RunEvent], None]
+
+
+def _drop_event(event: RunEvent) -> None:
     """Discard an event, for runs nobody watches."""
 
 
@@ -153,7 +149,7 @@ class Agent:
             max_steps: Step limit for this run, instead of the configured one.
             files: Attachments for the question.
             pending: A model reply whose tools still need to run.
-            emit: Receives the run's AG-UI events as they happen.
+            emit: Receives the run's events as they happen.
 
         Returns:
             The answer.
@@ -178,7 +174,6 @@ class Agent:
                     state, question, steps, span, files, pending, emit
                 )
             except _Halted as halted:
-                self._send_text(emit, halted.reason)
                 return self._finish_run(span, state, halted.reason)
 
     def resume_run(
@@ -196,7 +191,7 @@ class Agent:
             approved: Whether the person approved.
             note: The person's note.
             max_steps: Step limit for this run, instead of the configured one.
-            emit: Receives the run's AG-UI events as they happen.
+            emit: Receives the run's events as they happen.
 
         Returns:
             The answer.
@@ -261,7 +256,6 @@ class Agent:
 
             if self.answer_as_claims:
                 answer = self._read_claims(state, answer)
-                self._send_text(emit, answer)
             return self._finish_run(span, state, answer)
 
         raise AgentLoopError(f"Agent did not complete within {max_steps} steps")
@@ -306,18 +300,17 @@ class Agent:
             state: The current run.
             tool_schemas: Tools the model may call. None offers no tools.
             span: The run's span.
-            emit: Receives the step, the reply as it streams, then the context use.
+            emit: Receives the reply as it streams, then the whole response.
 
         Returns:
             The model's reply.
         """
-        emit(StepStartedEvent(step_name="model_call"))
-        reply = ReplyStream(emit)
+        emit(ModelCallStarted())
 
         def send_chunk(chunk: ChatChunk) -> None:
-            """Send a chunk on. Claims are JSON, so their text waits for the end."""
+            """Report a chunk. Claims are JSON, so their text waits for the end."""
             if chunk.is_thought or not self.answer_as_claims:
-                reply.add_chunk(chunk)
+                emit(chunk)
 
         # Rebuilt each call so a loaded skill or new summary applies at once.
         response = self.llm.stream_chat(
@@ -330,8 +323,7 @@ class Agent:
             tools=tool_schemas,
             text_format=Answer if self.answer_as_claims else None,
         )
-        reply.close_message()
-        emit(StepFinishedEvent(step_name="model_call"))
+        emit(response)
 
         usage = response.usage
         state.append_event(
@@ -341,15 +333,6 @@ class Agent:
             input_tokens=usage.input_tokens if usage else 0,
             output_tokens=usage.output_tokens if usage else 0,
         )
-        if usage:
-            # The total also counts thinking, which the next call does not resend.
-            used = usage.input_tokens + usage.output_tokens
-            emit(
-                CustomEvent(
-                    name="context_usage",
-                    value={"used": used, "window": self.llm.token_budget},
-                )
-            )
 
         store, run = state.event_store, state.run_id
         prompt = store.sum_field("model_call", "input_tokens", run)
@@ -358,13 +341,6 @@ class Agent:
         span.set_attribute(SpanAttributes.LLM_TOKEN_COUNT_COMPLETION, completion)
         span.set_attribute(SpanAttributes.LLM_TOKEN_COUNT_TOTAL, prompt + completion)
         return response
-
-    @staticmethod
-    def _send_text(emit: Emit, text: str) -> None:
-        """Send text that never streamed, such as a refusal, as one message."""
-        reply = ReplyStream(emit)
-        reply.add_chunk(ChatChunk(text=text))
-        reply.close_message()
 
     @staticmethod
     def _read_claims(state: RunState, answer: str) -> str:
@@ -416,13 +392,7 @@ class Agent:
             ),
         )
         for call in response.tool_calls:
-            emit(ToolCallStartEvent(tool_call_id=call.id, tool_call_name=call.name))
-            emit(
-                ToolCallArgsEvent(
-                    tool_call_id=call.id, delta=json.dumps(call.arguments)
-                )
-            )
-            emit(ToolCallEndEvent(tool_call_id=call.id))
+            emit(call)
         # Claimed before running, so each tool span can show its ID.
         evidence_ids = [
             state.event_store.claim_evidence_id() for _ in response.tool_calls
@@ -446,11 +416,7 @@ class Agent:
                 call_id=call.id,
                 evidence_id=evidence_id,
             )
-            emit(
-                ToolCallResultEvent(
-                    message_id=uuid.uuid4().hex, tool_call_id=call.id, content=output
-                )
-            )
+            emit(result)
 
     def _execute_calls(
         self,

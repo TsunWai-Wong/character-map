@@ -2,7 +2,7 @@
 
 import logging
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from queue import Queue
 
 from ag_ui.core import (
@@ -23,13 +23,14 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
-from agent.agent import Agent, Emit
+from agent.agent import Agent
 from agent.event_store import RunState
 from agent.llm_service import LLMService
 from agent.monitoring import setup_tracing
 from agent.prompts import PromptRegistry
 from agent.providers import AllModelsFailed
 from agent.session import Session
+from gen_ui.stream import UiStream
 from src.config import NonBlankStr, Settings
 from src.main import build_agent
 
@@ -133,7 +134,11 @@ def _read_question(run: RunAgentInput) -> str:
 
 
 def _name_chat(
-    llm: LLMService, session: Session, question: str, settings: Settings, emit: Emit
+    llm: LLMService,
+    session: Session,
+    question: str,
+    settings: Settings,
+    emit: Callable[[BaseEvent], None],
 ) -> None:
     """Title a chat from its first prompt. If that fails, it stays untitled.
 
@@ -167,7 +172,7 @@ def _stream_run(
     session: Session,
     run: RunAgentInput,
     question: str,
-    emit: Emit,
+    emit: Callable[[BaseEvent], None],
     naming: threading.Thread | None,
 ) -> None:
     """Run the agent and emit the run, ending with RUN_FINISHED or RUN_ERROR.
@@ -193,7 +198,9 @@ def _stream_run(
     end: BaseEvent
     try:
         state = session.begin_run(question)
-        agent.run_loop(question, state=state, emit=emit)
+        stream = UiStream(emit, agent.llm)
+        answer = agent.run_loop(question, state=state, emit=stream.send_event)
+        stream.send_answer(answer)
     except AllModelsFailed as error:
         end = RunErrorEvent(message=str(error), code="all_models_failed")
     except Exception:
