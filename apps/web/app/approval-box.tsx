@@ -48,7 +48,7 @@ function ApprovalBox({
           className="rounded-full px-4"
           onClick={() => onAnswer(true)}
         >
-          Approve
+          Delete
         </Button>
         <Button
           variant="secondary"
