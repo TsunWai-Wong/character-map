@@ -32,7 +32,7 @@ from agent.monitoring import setup_tracing
 from agent.prompts import PromptRegistry
 from agent.providers import AllModelsFailed
 from agent.session import Session
-from gen_ui.graph import GraphState, describe_changes
+from gen_ui.graph import Edit, GraphState, describe_edits
 from gen_ui.stream import UiStream
 from src.config import NonBlankStr, Settings
 from src.main import build_agent
@@ -293,19 +293,14 @@ def _ask_agent(
     Returns:
         The finished run.
     """
+    note = _write_note(session, run, graph)
     state = session.begin_run(question)
     state.shared_state = graph
-    before = graph.model_dump()
     known = set(graph.characters)
-    if note := _write_note(session, run, graph):
+    if note:
         state.record_message(INJECTED_MESSAGE, agent.llm.build_user_message(note))
     stream = UiStream(emit, agent, state, graph)
-    try:
-        answer = agent.run_loop(question, state=state, emit=stream.send_event)
-    finally:
-        # A failed run's edits stay on the board too.
-        payload = {"before": before, "after": graph.model_dump()}
-        state.append_event("run", "graph_edited", payload=payload)
+    answer = agent.run_loop(question, state=state, emit=stream.send_event)
     stream.send_answer(answer)
     _add_photos(photos, state, graph, known, stream)
     return state
@@ -340,33 +335,33 @@ def _build_interrupt(
 def _write_note(session: Session, run: RunAgentInput, graph: GraphState) -> str:
     """Tell the model what the graph alone does not show.
 
-    That is what its last answer changed, what the user changed since, and what
-    the panel adds as context, such as the selected cards.
+    That is what the panel adds as context, such as the selected cards, each
+    edit since the last message, and the last answer's blocks that were skipped.
 
     Args:
-        session: The chat's session. Its log has the last run's graphs.
-        run: The run's input.
+        session: The chat's session, before this run begins.
+        run: The run's input. The panel sends the edits in its forwarded props.
         graph: The graph on the board now.
 
     Returns:
         The note, or an empty string when there is nothing to tell.
     """
     parts = [f"{item.description}: {item.value}" for item in run.context or []]
+    props = run.forwarded_props or {}
+    edits = [Edit.model_validate(edit) for edit in props.get("edits", [])]
     store = session.event_store
-    last = store.get_last_event("graph_edited")
-    if last and last.payload:
-        before = GraphState.model_validate(last.payload["before"])
-        after = GraphState.model_validate(last.payload["after"])
-        skipped = [
-            f"skipped {event.data['block']}: {event.data['reason']}"
-            for event in store.list_events("block_skipped", run_id=last.run_id)
-        ]
-        for heading, lines in (
-            ("Your last answer", describe_changes(before, after) + skipped),
-            ("Since then, the user made or approved", describe_changes(after, graph)),
-        ):
-            if lines:
-                parts.append("\n- ".join([f"{heading}:", *lines]))
+    last_run = store.get_last_event("run_started")
+    failed = [
+        f"{event.data['block']}: {event.data['reason']}"
+        for event in store.list_events("block_skipped")
+        if last_run and event.run_id == last_run.run_id
+    ]
+    for heading, lines in (
+        ("Edits since the last message, oldest first", describe_edits(edits, graph)),
+        ("Changes you tried to make in your last answer, but that failed", failed),
+    ):
+        if lines:
+            parts.append("\n- ".join([f"{heading}:", *lines]))
     return "\n".join(["[Board update]", *parts]) if parts else ""
 
 

@@ -2,6 +2,7 @@
 
 import re
 import secrets
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -70,41 +71,70 @@ class GraphState(BaseModel):
         return f"{source} -- {relation.label or 'no label'} --> {target}"
 
 
-def describe_changes(before: GraphState, after: GraphState) -> list[str]:
-    """Say what changed from one graph to the next, for the model to read.
+class Change(BaseModel):
+    """One item of an edit. An added one has no before, a removed one no after."""
 
-    Relations that went away with a character are left out.
+    id: str
+    before: Character | Relation | None = None
+    after: Character | Relation | None = None
+
+
+class Edit(BaseModel):
+    """One edit of the board, such as removing a card and its relations."""
+
+    by: Literal["user", "agent"]
+    changes: list[Change]
+
+
+def describe_edits(edits: list[Edit], graph: GraphState) -> list[str]:
+    """Say what each edit changed, for the model to read.
 
     Args:
-        before: The older graph.
-        after: The newer graph.
+        edits: The edits, oldest first.
+        graph: The graph after them.
 
     Returns:
-        One line per change, such as "removed Hank (no role)".
+        One line per edit, such as "The user removed Hank (no role)". An edit
+        the model can't see, such as a new photo, has none.
     """
-    # Relations use the newest names, so a rename is one change.
-    named = GraphState(characters=before.characters | after.characters)
+    # Relations use the newest names, also of characters that are gone.
+    characters = {
+        change.id: item
+        for edit in edits
+        for change in edit.changes
+        for item in (change.before, change.after)
+        if isinstance(item, Character)
+    }
+    named = GraphState(characters=characters | graph.characters)
 
-    def write_items(graph: GraphState) -> dict[str, str]:
-        """Write each character and relation, by id."""
-        characters = {id_: str(item) for id_, item in graph.characters.items()}
-        relations = {
-            id_: named.write_relation(item)
-            for id_, item in graph.relations.items()
-            if {item.source, item.target} <= after.characters.keys()
-        }
-        return characters | relations
+    lines = []
+    for edit in edits:
+        changes = [text for c in edit.changes if (text := _write_change(c, named))]
+        if changes:
+            who = "The user" if edit.by == "user" else "You"
+            lines.append(f"{who} {'; '.join(changes)}")
+    return lines
 
-    old, new = write_items(before), write_items(after)
-    changes = []
-    for id_ in old | new:
-        if id_ not in new:
-            changes.append(f"removed {old[id_]}")
-        elif id_ not in old:
-            changes.append(f"added {new[id_]}")
-        elif old[id_] != new[id_]:
-            changes.append(f"changed {old[id_]} to {new[id_]}")
-    return changes
+
+def _write_change(change: Change, named: GraphState) -> str:
+    """Write a change, or nothing if the model can't see it.
+
+    Args:
+        change: The change.
+        named: A graph with every character the change may name.
+
+    Returns:
+        The change, such as "added Hank (no role)".
+    """
+    before, after = (
+        named.write_relation(item) if isinstance(item, Relation) else str(item)
+        for item in (change.before, change.after)
+    )
+    if change.before is None:
+        return f"added {after}"
+    if change.after is None:
+        return f"removed {before}"
+    return f"changed {before} to {after}" if before != after else ""
 
 
 class BlockSkipped(Exception):

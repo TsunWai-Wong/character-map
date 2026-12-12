@@ -49,9 +49,13 @@ curl -N localhost:8000/agent -H 'Content-Type: application/json' \
     keeps them. Such a run makes no model call.
   - `cancelled` keeps them too, and the run answers the new user message.
 - Before the user's message, the model reads a `[Board update]` note with what
-  the graph can't show: what its last answer changed, which blocks were
-  skipped, what the user has changed since, and each entry of `context`, such
-  as the selected cards. With nothing to tell, there is no note.
+  the graph can't show: each entry of `context`, such as the selected cards,
+  the edits since the last message, and the blocks of its last answer that were
+  skipped. With nothing to tell, there is no note.
+- The panel sends those edits in `forwardedProps`, as `{ edits }`, oldest first.
+  Each is `{ by, changes }`, where `by` is `user` or `agent` and a change is
+  `{ id, before, after }`. An added item has no `before`, and a removed one no
+  `after`.
 - After the reply, one more `STATE_DELTA` sets the photos of the characters the
   agent added. A chat that has read no plot gets none.
 - After each model call, `CUSTOM` `context_usage` carries `{ used, window }`:

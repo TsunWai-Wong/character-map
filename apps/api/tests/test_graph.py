@@ -13,11 +13,13 @@ from gen_ui.blocks import (
 )
 from gen_ui.graph import (
     BlockSkipped,
+    Change,
     Character,
+    Edit,
     GraphState,
     Relation,
     apply_block,
-    describe_changes,
+    describe_edits,
 )
 
 
@@ -161,31 +163,34 @@ def test_unfinished_items_print_without_gaps() -> None:
     assert "- r: Hank -- no label --> unnamed" in str(graph)
 
 
-def test_describe_changes_names_each_change_once(graph: GraphState) -> None:
-    """A rename does not change its relations, nor a new photo its character."""
-    after = graph.model_copy(deep=True)
-    after.characters["walter-1"].name = "Heisenberg"
-    after.characters["jesse-1"].image = "jesse.png"
-    after.characters["skyler-1"] = Character(name="Skyler", role="wife")
-    after.relations["partner-1"].label = "cooks with"
-    after.relations["chases-1"].target = "jesse-1"
-
-    assert describe_changes(graph, after) == [
-        "changed Walter White (no role) to Heisenberg (no role)",
-        "changed Heisenberg -- partner --> Jesse to Heisenberg -- cooks with --> Jesse",
-        "changed Hank -- chases --> Heisenberg to Hank -- chases --> Jesse",
-        "added Skyler (wife)",
+def test_describe_edits_tells_each_edit_in_order() -> None:
+    """Each edit is one line, also for a character that came and went."""
+    kit, kate = {"name": "Kit"}, {"name": "Kate", "role": "pilot"}
+    edits = [
+        Edit.model_validate({"by": by, "changes": changes})
+        for by, changes in (
+            ("agent", [{"id": "k", "after": kit}]),
+            ("user", [{"id": "k", "before": kit, "after": kate}]),
+            ("user", [{"id": "k", "before": kate, "after": kate | {"image": "k.png"}}]),
+            ("user", [{"id": "k", "before": kate}]),
+        )
     ]
-    assert describe_changes(after, after) == []
+
+    assert describe_edits(edits, GraphState()) == [
+        "You added Kit (no role)",
+        "The user changed Kit (no role) to Kate (pilot)",
+        "The user removed Kate (pilot)",
+    ]
 
 
-def test_describe_changes_leaves_out_relations_of_removed(graph: GraphState) -> None:
-    """Only a relation whose characters are still there is named as removed."""
-    after = graph.model_copy(deep=True)
-    del after.characters["hank-1"]
-    after.relations.clear()
+def test_describe_edits_keeps_relations_of_removed(graph: GraphState) -> None:
+    """A character goes in one edit with its relations, which still have names."""
+    hank, chases = graph.characters.pop("hank-1"), graph.relations.pop("chases-1")
+    changes = [
+        Change(id="hank-1", before=hank),
+        Change(id="chases-1", before=chases),
+    ]
 
-    assert describe_changes(graph, after) == [
-        "removed Hank (no role)",
-        "removed Walter White -- partner --> Jesse",
+    assert describe_edits([Edit(by="user", changes=changes)], graph) == [
+        "The user removed Hank (no role); removed Hank -- chases --> Walter White"
     ]

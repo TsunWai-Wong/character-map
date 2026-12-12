@@ -338,67 +338,41 @@ def _record_prompts(monkeypatch: pytest.MonkeyPatch, *answers: str) -> list[list
     return prompts
 
 
-def test_note_tells_what_changed_since_the_last_answer(
+def test_note_tells_what_the_graph_does_not_show(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The note has the agent's edits and skips, the user's edits and the context."""
+    """The note has the context, the edits, and what failed in the last answer."""
     client = _serve_scripted_agent(monkeypatch, lambda messages: ChatResponse())
-    skipped = {"type": "remove_character", "id": "gus"}
+    failed = {"type": "remove_character", "id": "gus"}
     prompts = _record_prompts(
         monkeypatch,
-        write_answer("Done.", {"type": "add_character", "name": "Hank"}, skipped),
+        write_answer("Done.", failed),
         write_answer("Ok."),
         write_answer("Ok."),
     )
-    walter = {"characters": {"w1": {"name": "Walter"}}}
-    renamed = {"characters": {"w1": {"name": "Heisenberg"}}}
+    removal = {"by": "user", "changes": [{"id": "h1", "before": {"name": "Hank"}}]}
     selected = {"description": "Selected on the board", "value": "w1"}
 
-    client.post("/agent", json={**_run_input(), "state": walter})
-    client.post("/agent", json={**_run_input(), "state": renamed})
-    client.post(
-        "/agent", json={**_run_input(), "state": renamed, "context": [selected]}
-    )
-
-    question = "Who is in Dark?"
-    assert prompts[0] == [question]
-    assert prompts[1] == [
-        question,
-        "Done.",
-        "[Board update]\n"
-        "Your last answer:\n"
-        "- added Hank (no role)\n"
-        f"- skipped {skipped}: No character 'gus' in the graph.\n"
-        "Since then, the user made or approved:\n"
-        "- changed Walter (no role) to Heisenberg (no role)\n"
-        "- removed Hank (no role)",
-        question,
-    ]
-    # Nothing changed since, so only the selection is new.
-    assert prompts[2][-2:] == [
-        "[Board update]\nSelected on the board: w1",
-        question,
-    ]
-
-
-def test_note_covers_a_failed_run(monkeypatch: pytest.MonkeyPatch) -> None:
-    """What a run did before it failed is on the board, so the next run hears it."""
-    client = _serve_scripted_agent(monkeypatch, lambda messages: ChatResponse())
-    run_loop = Agent.run_loop
-
-    def fail_after_answer(self: Agent, *args: Any, **kwargs: Any) -> str:
-        run_loop(self, *args, **kwargs)
-        raise ValueError("failed")
-
-    add_hank = write_answer({"type": "add_character", "name": "Hank"})
-    prompts = _record_prompts(monkeypatch, add_hank, write_answer("Ok."))
-    with monkeypatch.context() as patch:
-        patch.setattr(Agent, "run_loop", fail_after_answer)
-        assert _stream_run(client)[-1]["type"] == "RUN_ERROR"
-
+    _stream_run(client, forwardedProps={"edits": [removal]})
+    _stream_run(client, context=[selected])
     _stream_run(client)
 
-    assert "Your last answer:\n- added Hank (no role)" in prompts[1][-2]
+    question = "Who is in Dark?"
+    edits = (
+        "[Board update]\n"
+        "Edits since the last message, oldest first:\n"
+        "- The user removed Hank (no role)"
+    )
+    assert prompts[0] == [edits, question]
+    assert prompts[1][-2:] == [
+        "[Board update]\n"
+        "Selected on the board: w1\n"
+        "Changes you tried to make in your last answer, but that failed:\n"
+        f"- {failed}: No character 'gus' in the graph.",
+        question,
+    ]
+    # With nothing to tell, there is no note.
+    assert prompts[2][-2:] == ["Ok.", question]
 
 
 HANK_AND_WALTER = {
@@ -428,7 +402,7 @@ def _ask_to_remove_hank(
 
 
 def test_approved_removal_needs_no_model_call(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A yes removes the character, and the next note says it is gone."""
+    """A yes removes the character and its relations."""
     client, prompts, interrupt = _ask_to_remove_hank(monkeypatch)
     assert interrupt["metadata"] == {"names": ["Hank"]}
     answer = {"interruptId": interrupt["id"], "status": "resolved", "payload": True}
@@ -445,10 +419,6 @@ def test_approved_removal_needs_no_model_call(monkeypatch: pytest.MonkeyPatch) -
         {"op": "remove", "path": "/characters/h1"},
     ]
     assert len(prompts) == 1
-
-    _stream_run(client, state={"characters": {"w1": {"name": "Walter"}}})
-    note = "Since then, the user made or approved:\n- removed Hank (no role)"
-    assert note in prompts[1][-2]
 
 
 @pytest.mark.parametrize(
