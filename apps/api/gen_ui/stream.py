@@ -26,6 +26,7 @@ from ag_ui.core import (
 from agent.agent import ModelCallStarted, RunEvent
 from agent.llm_service import LLMService
 from agent.providers import ChatChunk, ChatResponse, ToolCall, ToolResult, Usage
+from gen_ui.blocks import read_text
 
 
 class UiStream:
@@ -43,17 +44,23 @@ class UiStream:
         self._message_id = ""
         # What the open message holds. None means no message is open.
         self._is_thought: bool | None = None
-        # The reply text sent since the latest model call started.
+        # The latest model call's JSON so far, and the text sent from it.
+        self._answer_json = ""
         self._sent = ""
 
     def send_event(self, event: RunEvent) -> None:
         """Send one event of the run."""
         match event:
             case ModelCallStarted():
-                self._sent = ""
+                self._answer_json = self._sent = ""
                 self._send(StepStartedEvent(step_name="model_call"))
+            case ChatChunk(is_thought=True):
+                self._send_chunk(event.text, is_thought=True)
             case ChatChunk():
-                self._send_chunk(event.text, event.is_thought)
+                self._answer_json += event.text
+                new_text = read_text(self._answer_json)[len(self._sent) :]
+                if new_text:
+                    self._send_chunk(new_text, is_thought=False)
             case ChatResponse():
                 self._close_message()
                 self._send(StepFinishedEvent(step_name="model_call"))

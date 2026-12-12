@@ -14,6 +14,7 @@ from agent.providers import (
     Usage,
 )
 from agent.tool_registry import ToolRegistry
+from gen_ui.blocks import BlockAnswer
 from src.services import build_services
 from src.tools import register_all
 from tests.fakes import make_settings
@@ -30,6 +31,21 @@ def test_tool_schemas_are_valid_declarations() -> None:
         assert declaration.name == schema.name
         assert declaration.parameters is not None
         assert declaration.parameters.required == schema.parameters.required
+
+
+def test_config_sends_tools_with_answer_schema() -> None:
+    """One request carries both the tools and the block schema, as JSON Schema."""
+    registry = ToolRegistry()
+    register_all(registry, build_services(make_settings()))
+    provider = GeminiProvider(make_settings(gemini_api_key="test-key"), timeout=None)
+
+    config = types.GenerateContentConfig(
+        **provider._build_config(None, registry.get_schemas(), BlockAnswer)
+    )
+
+    assert config.tools
+    assert config.response_mime_type == "application/json"
+    assert config.response_json_schema == BlockAnswer.model_json_schema()
 
 
 def test_call_id_and_signature_round_trip() -> None:

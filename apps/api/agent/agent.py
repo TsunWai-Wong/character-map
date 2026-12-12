@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 
 from openinference.semconv.trace import SpanAttributes
 from opentelemetry import context as otel_context
+from pydantic import BaseModel
 
 from .answer import Answer, parse_answer
 from .context import ContextAssembler
@@ -108,6 +109,8 @@ class Agent:
         skills: SkillRegistry | None = None,
         middleware: MiddlewareRegistry | None = None,
         answer_as_claims: bool = False,
+        answer_format: type[BaseModel] | None = None,
+        read_answer: Callable[[str], str] | None = None,
     ) -> None:
         """Set up the agent.
 
@@ -120,6 +123,9 @@ class Agent:
             middleware: The guardrail stack.
             answer_as_claims: Make the model answer as claims with sources,
                 and return their joined text.
+            answer_format: The JSON the model must answer in. None is free text.
+            read_answer: Returns the text in that JSON. The history keeps only
+                the text.
         """
         self.tools = tools
         self.llm = llm
@@ -128,6 +134,8 @@ class Agent:
         self.middleware = middleware or MiddlewareRegistry()
         self.max_steps = settings.agent_max_steps
         self.answer_as_claims = answer_as_claims
+        self.answer_format = answer_format
+        self.read_answer = read_answer
 
     def run_loop(
         self,
@@ -321,7 +329,7 @@ class Agent:
                 skill_docs=self.skills.get_active_docs() if self.skills else None,
             ),
             tools=tool_schemas,
-            text_format=Answer if self.answer_as_claims else None,
+            text_format=Answer if self.answer_as_claims else self.answer_format,
         )
         emit(response)
 
@@ -340,6 +348,9 @@ class Agent:
         span.set_attribute(SpanAttributes.LLM_TOKEN_COUNT_PROMPT, prompt)
         span.set_attribute(SpanAttributes.LLM_TOKEN_COUNT_COMPLETION, completion)
         span.set_attribute(SpanAttributes.LLM_TOKEN_COUNT_TOTAL, prompt + completion)
+        if self.read_answer and response.text:
+            text = self.read_answer(response.text)
+            response = response.model_copy(update={"text": text})
         return response
 
     @staticmethod

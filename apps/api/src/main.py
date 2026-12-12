@@ -19,6 +19,7 @@ from agent.prompts import PromptRegistry
 from agent.providers import AllModelsFailed
 from agent.session import Session
 from agent.tool_registry import ToolRegistry
+from gen_ui.blocks import BlockAnswer, read_text
 from src.config import Settings
 from src.services import build_services
 from src.tools import register_all
@@ -57,6 +58,8 @@ def build_agent(settings: Settings) -> Agent:
         llm,
         prompts.get_prompt("character_graph"),
         middleware=middleware,
+        answer_format=BlockAnswer,
+        read_answer=read_text,
     )
 
 

@@ -148,7 +148,7 @@ class GeminiProvider:
             ]
         if text_format is not None:
             config["response_mime_type"] = "application/json"
-            config["response_schema"] = text_format
+            config["response_json_schema"] = text_format.model_json_schema()
         return config
 
     def generate_response[T: BaseModel](

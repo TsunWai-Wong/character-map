@@ -23,7 +23,7 @@ from agent.providers import (
 from src.config import Settings
 from src.main import build_agent
 from src.server import ChatTitle, create_app
-from tests.fakes import make_settings, script_model
+from tests.fakes import make_settings, script_model, write_answer
 
 
 @pytest.fixture(autouse=True)
@@ -172,9 +172,10 @@ def test_agent_streams_thoughts_then_text(monkeypatch: pytest.MonkeyPatch) -> No
     ) -> Iterator[ChatChunk | ChatResponse]:
         yield ChatChunk(text="**Listing", is_thought=True)
         yield ChatChunk(text=" characters**", is_thought=True)
-        yield ChatChunk(text="Jonas ")
-        yield ChatChunk(text="and Martha.")
-        yield ChatResponse(text="Jonas and Martha.")
+        start, end = write_answer("Jonas and Martha.").split("and")
+        yield ChatChunk(text=start)
+        yield ChatChunk(text="and" + end)
+        yield ChatResponse(text=f"{start}and{end}")
 
     client = _serve_scripted_agent(monkeypatch, lambda messages: ChatResponse())
     monkeypatch.setattr(GeminiProvider, "stream_chat", stream_chat)
@@ -203,6 +204,54 @@ def test_agent_streams_thoughts_then_text(monkeypatch: pytest.MonkeyPatch) -> No
         "Jonas ",
         "and Martha.",
     ]
+
+
+def test_agent_streams_blocks_as_one_message(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Text streams out of JSON cut anywhere, and the session keeps only the text."""
+    # Cut inside a key, a type, a text, the next block's type and its text.
+    pieces = [
+        '{"blo',
+        'cks": [{"type": "mess',
+        'age", "text": "Jonas',
+        ' and Martha."}, {"type": "mess',
+        'age", "text": "Any',
+        'one else?"}]}',
+    ]
+    seen: list[list[Message]] = []
+
+    def stream_chat(
+        self: GeminiProvider, *, messages: list[Message], **kwargs: object
+    ) -> Iterator[ChatChunk | ChatResponse]:
+        seen.append(messages)
+        yield from (ChatChunk(text=piece) for piece in pieces)
+        yield ChatResponse(text="".join(pieces))
+
+    client = _serve_scripted_agent(monkeypatch, lambda messages: ChatResponse())
+    monkeypatch.setattr(GeminiProvider, "stream_chat", stream_chat)
+
+    events = _stream_run(client)
+    _stream_run(client)
+
+    assert [event["type"] for event in events] == [
+        "RUN_STARTED",
+        "STEP_STARTED",
+        "TEXT_MESSAGE_START",
+        "TEXT_MESSAGE_CONTENT",
+        "TEXT_MESSAGE_CONTENT",
+        "TEXT_MESSAGE_CONTENT",
+        "TEXT_MESSAGE_CONTENT",
+        "TEXT_MESSAGE_END",
+        "STEP_FINISHED",
+        "RUN_FINISHED",
+    ]
+    assert [event["delta"] for event in events if "delta" in event] == [
+        "Jonas",
+        " and Martha.",
+        "\n\nAny",
+        "one else?",
+    ]
+    # The second run reads the first one's answer from the session.
+    assert seen[1][1].text == "Jonas and Martha.\n\nAnyone else?"
 
 
 def test_stopped_run_sends_its_reason(monkeypatch: pytest.MonkeyPatch) -> None:

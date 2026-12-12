@@ -1,5 +1,6 @@
 """Helpers shared by the tests."""
 
+import json
 from collections.abc import Callable, Iterator
 from typing import Any
 
@@ -12,7 +13,7 @@ from src.config import Settings
 def script_model(
     monkeypatch: pytest.MonkeyPatch, reply: Callable[[list[Message]], ChatResponse]
 ) -> None:
-    """Make Gemini answer with reply, whether or not the call streams.
+    """Make Gemini answer with reply. A streamed call gets its text as a block.
 
     Args:
         monkeypatch: Patches the provider.
@@ -29,11 +30,19 @@ def script_model(
     ) -> Iterator[ChatChunk | ChatResponse]:
         response = reply(messages)
         if response.text:
-            yield ChatChunk(text=response.text)
+            answer = write_answer(response.text)
+            response = response.model_copy(update={"text": answer})
+            yield ChatChunk(text=answer)
         yield response
 
     monkeypatch.setattr(GeminiProvider, "send_chat", send_chat)
     monkeypatch.setattr(GeminiProvider, "stream_chat", stream_chat)
+
+
+def write_answer(*texts: str) -> str:
+    """Return the JSON of an answer with one message block for each text."""
+    blocks = [{"type": "message", "text": text} for text in texts]
+    return json.dumps({"blocks": blocks})
 
 
 def make_settings(**overrides: Any) -> Settings:
