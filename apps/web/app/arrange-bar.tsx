@@ -1,6 +1,6 @@
 import { use } from "react"
 import { useNodes, useReactFlow } from "@xyflow/react"
-import { Waypoints } from "lucide-react"
+import { WandSparkles } from "lucide-react"
 
 import { Button } from "@workspace/ui/components/button"
 
@@ -38,7 +38,7 @@ function ArrangeBar() {
         onClick={handleClick}
         className="text-am-label"
       >
-        <Waypoints className="size-5" strokeWidth={1.9} />
+        <WandSparkles className="size-5" strokeWidth={1.9} />
       </Button>
     </div>
   )

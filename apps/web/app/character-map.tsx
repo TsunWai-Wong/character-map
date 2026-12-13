@@ -23,9 +23,12 @@ function CharacterMap({ suggestedQueries }: { suggestedQueries: string[] }) {
     <ReactFlowProvider>
       <GlideProvider>
         <Board historyRef={historyRef} />
+        <GraphTitle initialTitle="Character map" />
+        <AgentPanel
+          suggestedQueries={suggestedQueries}
+          historyRef={historyRef}
+        />
       </GlideProvider>
-      <GraphTitle initialTitle="Character map" />
-      <AgentPanel suggestedQueries={suggestedQueries} historyRef={historyRef} />
     </ReactFlowProvider>
   )
 }

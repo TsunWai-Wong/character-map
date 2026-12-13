@@ -20,11 +20,19 @@ const STARTS = 12
 
 // Arranges the board as a network: related cards close together, and the cards
 // with the most relations near the middle. The same board always gives the
-// same result.
-function arrange(nodes: CharacterNodeType[], edges: Edge[]) {
+// same result. With `fromCurrent`, the cards start from where they are now, so
+// an arranged board changes little.
+function arrange(
+  nodes: CharacterNodeType[],
+  edges: Edge[],
+  fromCurrent = false
+) {
   const steps = countSteps(nodes, edges)
+  const starts = fromCurrent
+    ? [currentSpots(nodes)]
+    : Array.from({ length: STARTS }, (_, turn) => spiral(nodes.length, turn))
   let best = { nodes, cost: Infinity }
-  for (let start = 0; start < STARTS; start++) {
+  for (const start of starts) {
     const spots = placeCards(steps, start)
     const placed = nodes.map((node, index) => ({
       ...node,
@@ -63,16 +71,27 @@ function countSteps(nodes: CharacterNodeType[], edges: Edge[]) {
   )
 }
 
+// Where the cards are now, in cells.
+function currentSpots(nodes: CharacterNodeType[]): Vector[] {
+  return nodes.map(({ position }) => ({
+    x: position.x / CELL.width,
+    y: position.y / CELL.height,
+  }))
+}
+
+// Places the cards on a spiral, in a different order for each turn.
+function spiral(count: number, turn: number): Vector[] {
+  return Array.from({ length: count }, (_, index) => {
+    const angle = (2 * Math.PI * index * (2 * turn + 1)) / count + turn
+    const radius = 1 + index / count
+    return { x: Math.cos(angle) * radius, y: Math.sin(angle) * radius }
+  })
+}
+
 // Stress majorization, as in Graphviz's neato: moves each card to where the
 // others want it, over and over, until the distance between any two cards is
 // about the number of relations between them.
-function placeCards(steps: number[][], start: number): Vector[] {
-  // Begin on a spiral, in a different order for each start.
-  const spots = steps.map((_, index) => {
-    const angle = (2 * Math.PI * index * (2 * start + 1)) / steps.length + start
-    const radius = 1 + index / steps.length
-    return { x: Math.cos(angle) * radius, y: Math.sin(angle) * radius }
-  })
+function placeCards(steps: number[][], spots: Vector[]) {
   for (let round = 0; round < 100; round++)
     for (const [index, spot] of spots.entries()) {
       const sum = { x: 0, y: 0, weight: 0 }
