@@ -218,6 +218,12 @@ def test_tvmaze_fills_gaps_for_series_only() -> None:
     assert tvmaze.calls == ["Show"]
 
 
+def test_blank_names_get_no_photo() -> None:
+    """A card without a name must not get the first photo of the cast."""
+    service = _make_service(_FakeFandom("show", {}, {}), _FakeTvmaze(["Jesse"]))
+    assert service.find_photos("Show", "series", ["", "?"]) == {}
+
+
 def test_names_past_the_limit_are_dropped() -> None:
     """One request takes only so many names."""
     fandom = _FakeFandom("show", {"A": "A", "B": "B"}, {})

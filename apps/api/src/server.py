@@ -372,7 +372,7 @@ def _add_photos(
     known: set[str],
     stream: UiStream,
 ) -> None:
-    """Give the characters a run added their photos.
+    """Give photos to the characters a run added or asked photos for.
 
     The title is the one whose plot the chat read last. Without one, there is
     nowhere to look.
@@ -382,21 +382,31 @@ def _add_photos(
         state: The run. Its log has every tool call of the chat.
         graph: The graph after the run.
         known: The ids of the characters that were there before.
-        stream: Sends the photos.
+        stream: Has the ids the model asked photos for, and sends the photos.
     """
-    added = {c.name: id_ for id_, c in graph.characters.items() if id_ not in known}
+    names = {
+        id_: character.name
+        for id_, character in graph.characters.items()
+        if id_ not in known or id_ in stream.photo_ids
+    }
     plots = [
         call["arguments"]
         for event in state.event_store.list_events(AGENT_MESSAGE)
         for call in (event.payload or {})["tool_calls"]
         if call["name"] == "find_plot"
     ]
-    if added and plots:
+    found = {}
+    if names and plots:
         plot = plots[-1]
         found = photos.find_photos(
-            plot["title"], plot["kind"], list(added), plot.get("fandom_wiki")
+            plot["title"],
+            plot["kind"],
+            list(dict.fromkeys(names.values())),
+            plot.get("fandom_wiki"),
         )
-        stream.send_images({added[name]: url for name, url in found.items()})
+    stream.send_images(
+        {id_: found[name] for id_, name in names.items() if name in found}
+    )
 
 
 def _count_tokens(state: RunState) -> TokenUsage:

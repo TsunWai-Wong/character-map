@@ -14,6 +14,7 @@ def test_schema_has_no_const() -> None:
     types = [block["properties"]["type"]["enum"] for block in schema["$defs"].values()]
     assert sorted(types) == [
         ["add_character"],
+        ["add_photos"],
         ["add_relation"],
         ["message"],
         ["remove_character"],

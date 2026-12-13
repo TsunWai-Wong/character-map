@@ -33,10 +33,10 @@ Asking for a season range avoids both limits.
 
 ## Character photos
 
-Not a tool: the model never asks for photos. After each reply, the server
-looks up the characters the agent added (`CharacterService.find_photos`) and
-sends their photos as one change. The title is the one in the chat's last
-`find_plot` call.
+Not a tool: the model never sees a photo's URL. After each reply, the server
+looks up the characters the agent added, and those it named in an
+`add_photos` block (`CharacterService.find_photos`). It sends their photos as
+one change. The title is the one in the chat's last `find_plot` call.
 
 1. **Fandom, exact titles.** One request covers the whole cast. Redirects are
    followed, so "Saul Goodman" finds the "Jimmy McGill" page. A page that only

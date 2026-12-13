@@ -51,12 +51,15 @@ class CharacterService:
         Args:
             title: The movie or series name.
             kind: movie or series.
-            names: The character names. Those past the limit are ignored.
+            names: The character names. Those without a letter or digit, and
+                those past the limit, are ignored.
             fandom_wiki: The Fandom subdomain, if known.
 
         Returns:
             The image URLs, by name. Characters without a photo are left out.
         """
+        # A name without a word would match any photo.
+        names = [name for name in names if re.search(r"\w", name)]
         names = names[: self._characters_max]
         photos = self._find_on_fandom(title, names, fandom_wiki)
         missing = [name for name in names if name not in photos]

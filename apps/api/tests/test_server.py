@@ -533,6 +533,53 @@ def test_added_characters_get_photos(
     ]
 
 
+def test_add_photos_fills_cards_on_the_board(
+    monkeypatch: pytest.MonkeyPatch, photo_calls: list[tuple[object, ...]]
+) -> None:
+    """Only cards without a photo get one, and the next note tells what failed."""
+    client = _serve_scripted_agent(monkeypatch, lambda messages: ChatResponse())
+    arguments = {"title": "Dark", "kind": "series"}
+    find_plot = ToolCall(id="call-1", name="find_plot", arguments=arguments)
+    ids = ["m1", "m2", "h1", "j1", "gus"]
+    replies = [
+        ChatResponse(tool_calls=[find_plot]),
+        ChatResponse(text=write_answer({"type": "add_photos", "ids": ids})),
+        ChatResponse(text=write_answer("Ok.")),
+    ]
+    notes: list[str] = []
+
+    def stream_chat(
+        self: GeminiProvider, *, messages: list[Message], **kwargs: object
+    ) -> Iterator[ChatChunk | ChatResponse]:
+        notes.append(messages[-2].text if len(messages) > 1 else "")
+        reply = replies.pop(0)
+        if reply.text:
+            yield ChatChunk(text=reply.text)
+        yield reply
+
+    monkeypatch.setattr(GeminiProvider, "stream_chat", stream_chat)
+    state = {
+        "characters": {
+            "m1": {"name": "Martha"},
+            "m2": {"name": "Martha"},
+            "h1": {"name": "Hank"},
+            "j1": {"name": "Jonas", "image": "mine.png"},
+        }
+    }
+
+    events = _stream_run(client, state=state)
+    _stream_run(client, state=state)
+
+    assert events[-2]["delta"] == [
+        {"op": "add", "path": "/characters/m1/image", "value": "Martha.png"},
+        {"op": "add", "path": "/characters/m2/image", "value": "Martha.png"},
+    ]
+    assert photo_calls == [("Dark", "series", ["Martha", "Hank"], None)]
+    assert "'ids': ['gus']}: No character 'gus' in the graph." in notes[-1]
+    assert "'ids': ['j1']}: 'j1' already has a photo." in notes[-1]
+    assert "'ids': ['h1']}: No photo was found" in notes[-1]
+
+
 def test_no_photos_before_a_title_is_known(
     monkeypatch: pytest.MonkeyPatch, photo_calls: list[tuple[object, ...]]
 ) -> None:

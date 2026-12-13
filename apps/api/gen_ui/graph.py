@@ -27,7 +27,7 @@ class Character(BaseModel):
     image: str | None = None
 
     def __str__(self) -> str:
-        """Write the character without its photo, which the model never sees."""
+        """Write the character without its photo, whose URL the model never sees."""
         return f"{self.name or 'unnamed'} ({self.role or 'no role'})"
 
 
@@ -48,7 +48,7 @@ class GraphState(BaseModel):
     def __str__(self) -> str:
         """Write the graph as short lines with ids, for the model to read."""
         characters = [
-            f"- {character_id}: {character}"
+            f"- {character_id}: {character}{'' if character.image else ', no photo'}"
             for character_id, character in self.characters.items()
         ]
         relations = [

@@ -58,7 +58,9 @@ curl -N localhost:8000/agent -H 'Content-Type: application/json' \
   `{ id, before, after }`. An added item has no `before`, and a removed one no
   `after`.
 - After the reply, one more `STATE_DELTA` sets the photos of the characters the
-  agent added. A chat that has read no plot gets none.
+  agent added, and of those it named in an `add_photos` block. It never replaces
+  a photo. A chat that has read no plot gets none. The run records which of the
+  named ones got no photo.
 - After each model call, `CUSTOM` `context_usage` carries `{ used, window }`:
   that call's input and output tokens, without thinking, and the model's token
   budget. It drops on the first call after `ContextBudget` summarizes older
