@@ -35,8 +35,9 @@ def build_plot_tools(plots: PlotService) -> list[Callable[..., str]]:
             kind: movie or series.
             fandom_wiki: The subdomain of the Fandom wiki that covers the
                 characters. A title in a franchise uses the franchise's wiki,
-                such as "starwars" for "The Empire Strikes Back". Any other
-                title mostly has its own, such as "breakingbad".
+                such as "starwars" for "The Empire Strikes Back", and a
+                Studio Ghibli movie uses "ghibli". Any other title mostly has
+                its own, such as "breakingbad".
             season_start: Series only. The first season to include.
             season_end: Series only. The last season. Defaults to
                 season_start, so give only season_start for one season.

@@ -2,38 +2,54 @@
 
 import logging
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from functools import partial
 
 from src.adapters.mediawiki import MediaWikiAdapter
+from src.adapters.tmdb import TmdbAdapter
 from src.adapters.tvmaze import TvmazeAdapter
 from src.config import MediaKind, Settings
 from src.core.errors import ProviderError
 from src.core.schema import Photo
 from src.services.common import guess_fandom_wiki, try_fetch
+from src.services.wikitext import read_cast, read_section
 
 logger = logging.getLogger(__name__)
 
 
 class CharacterService:
-    """Finds character photos on the title's Fandom wiki, then on TVmaze.
+    """Finds character photos on the title's Fandom wiki, then in its cast.
 
-    TVmaze only lists TV shows, so a movie uses Fandom alone.
+    A series' cast is on TVmaze. A movie's is on Wikipedia, then on TMDB. Those
+    two only have photos of the actors.
     """
 
     def __init__(
-        self, fandom: MediaWikiAdapter, tvmaze: TvmazeAdapter, settings: Settings
+        self,
+        wikipedia: MediaWikiAdapter,
+        fandom: MediaWikiAdapter,
+        tvmaze: TvmazeAdapter,
+        tmdb: TmdbAdapter | None,
+        settings: Settings,
     ) -> None:
         """Set up the service.
 
         Args:
+            wikipedia: Reads Wikipedia.
             fandom: Reads Fandom wikis.
             tvmaze: Reads TV casts.
-            settings: Gives the search size, the category words and the most
-                characters per call.
+            tmdb: Reads movie casts. None skips it.
+            settings: Gives the language, search filter and size, section names,
+                category words and the most characters per call.
         """
+        self._wikipedia = wikipedia
         self._fandom = fandom
         self._tvmaze = tvmaze
+        self._tmdb = tmdb
+        self._language = settings.wikipedia_language
+        self._movie_filter = settings.wikipedia_search_filters["movie"]
+        self._cast_sections = settings.cast_section_names
+        self._animation_category = settings.wikipedia_animation_category
         self._search_limit = settings.fandom_search_limit
         self._categories = settings.fandom_character_categories
         self._skip_categories = settings.fandom_skip_categories
@@ -62,15 +78,55 @@ class CharacterService:
         names = [name for name in names if re.search(r"\w", name)]
         names = names[: self._characters_max]
         photos = self._find_on_fandom(title, names, fandom_wiki)
-        missing = [name for name in names if name not in photos]
-        if kind == "series" and missing:
-            cast = try_fetch(
-                self._tvmaze.source, partial(self._tvmaze.fetch_cast_photos, title)
-            )
+        sources: list[tuple[str, Callable[[str], list[Photo]]]] = []
+        if kind == "series":
+            sources.append((self._tvmaze.source, self._tvmaze.fetch_cast_photos))
+        else:
+            sources.append((self._wikipedia.source, self._fetch_actor_photos))
+            if self._tmdb:
+                sources.append((self._tmdb.source, self._tmdb.fetch_cast_photos))
+        for source, fetch_cast in sources:
+            missing = [name for name in names if name not in photos]
+            if not missing:
+                break
+            cast = try_fetch(source, partial(fetch_cast, title))
             for name in missing:
                 if photo := _pick_photo(name, cast.items):
                     photos[name] = photo
         return {name: photo.image_url for name, photo in photos.items()}
+
+    def _fetch_actor_photos(self, movie: str) -> list[Photo]:
+        """Read a movie's cast list on Wikipedia and fetch the actors' photos.
+
+        Args:
+            movie: The movie's name.
+
+        Returns:
+            One photo per character, in the list's order. Empty if there is no
+            cast list or the movie is animated.
+
+        Raises:
+            ProviderError: A call failed or a reply was malformed.
+        """
+        page = self._wikipedia.search_page(
+            self._language, f"{movie} {self._movie_filter}"
+        )
+        section = read_section(page.wikitext, self._cast_sections) if page else None
+        animated = rf"\[\[Category:[^\]]*{re.escape(self._animation_category)}"
+        if not page or not section or re.search(animated, page.wikitext, re.I):
+            return []
+        cast = read_cast(section.body)
+        actors = list(dict.fromkeys(cast.values()))[: self._characters_max]
+        if not actors:
+            return []
+        photos = self._wikipedia.fetch_photos(
+            self._language, actors, self._skip_categories
+        )
+        return [
+            photos[actor].model_copy(update={"name": character})
+            for character, actor in cast.items()
+            if actor in photos
+        ]
 
     def _find_on_fandom(
         self, title: str, names: list[str], fandom_wiki: str | None

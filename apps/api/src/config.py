@@ -61,6 +61,10 @@ class Settings(BaseSettings):
     wikipedia_api_url: NonBlankStr
     fandom_api_url: NonBlankStr
     tvmaze_base_url: NonBlankStr
+    tmdb_api_url: NonBlankStr
+    tmdb_image_url: NonBlankStr
+    # TMDB is off without it.
+    tmdb_access_token: SecretStr | None = None
 
     # From .env: models. A chain entry is a dict of ModelChoice fields.
     llm_provider: NonBlankStr
@@ -97,11 +101,15 @@ class Settings(BaseSettings):
     cache_ttl_wikipedia_s: NonNegativeInt
     cache_ttl_fandom_s: NonNegativeInt
     cache_ttl_tvmaze_s: NonNegativeInt
+    cache_ttl_tmdb_s: NonNegativeInt
     rate_interval_wikipedia_s: NonNegativeFloat
     rate_interval_fandom_s: NonNegativeFloat
     rate_interval_tvmaze_s: NonNegativeFloat
+    rate_interval_tmdb_s: NonNegativeFloat
     wikipedia_language: NonBlankStr
     wikipedia_search_filters: dict[MediaKind, NonBlankStr]
+    wikipedia_animation_category: NonBlankStr
+    tmdb_animation_genre: PositiveInt
     plot_section_names: list[NonBlankStr]
     cast_section_names: list[NonBlankStr]
     episode_section_names: list[NonBlankStr]
@@ -114,6 +122,7 @@ class Settings(BaseSettings):
     fandom_character_categories: list[NonBlankStr]
     fandom_skip_categories: list[NonBlankStr]
     photo_characters_max: PositiveInt
+    photo_size_px: PositiveInt
 
     # From config.toml: agent and models
     agent_max_steps: PositiveInt

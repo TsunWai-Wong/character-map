@@ -52,7 +52,7 @@ def _make_adapter(fake: _FakeHttp) -> MediaWikiAdapter:
     Returns:
         The adapter.
     """
-    return MediaWikiAdapter(cast(HttpClient, fake), _API_URL)
+    return MediaWikiAdapter(cast(HttpClient, fake), _API_URL, photo_size_px=500)
 
 
 def _make_page(title: str, index: int = 1) -> JsonObject:
@@ -70,7 +70,7 @@ def _make_page(title: str, index: int = 1) -> JsonObject:
         "index": index,
         "fullurl": f"https://wiki.test/wiki/{title}",
         "revisions": [{"slots": {"main": {"content": f"Text of {title}."}}}],
-        "original": {"source": f"https://img.test/{title}.jpg"},
+        "thumbnail": {"source": f"https://img.test/{title}.jpg"},
         "categories": [{"title": "Category:Main Characters"}],
     }
 
@@ -144,7 +144,7 @@ def test_search_photos_filters_and_sorts() -> None:
     """Pages come back by rank. Ones without an image or category are skipped."""
     house = {**_make_page("Saul's House", 1), "categories": [{"title": "Houses"}]}
     no_image = {**_make_page("Saul (Pilot)", 2)}
-    del no_image["original"]
+    del no_image["thumbnail"]
     pages = [_make_page("Saul Goodman Jr.", 4), _make_page("Jimmy McGill", 3)]
     fake = _FakeHttp({"query": {"pages": [house, no_image, *pages]}})
     photos = _make_adapter(fake).search_photos("bb", "Saul", 5, ["CHARACTER"])

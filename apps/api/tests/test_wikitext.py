@@ -4,6 +4,7 @@ from src.services.wikitext import (
     clean_wikitext,
     find_templates,
     find_transclusions,
+    read_cast,
     read_section,
     split_sections,
 )
@@ -103,3 +104,20 @@ def test_find_transclusions() -> None:
     """Only whole-page pulls, written with a colon, are found."""
     text = "{{:Friends season 1}}\n{{Main|List of episodes}}\n{{ : Friends season 2 }}"
     assert find_transclusions(text) == ["Friends season 1", "Friends season 2"]
+
+
+def test_read_cast_finds_names_and_actors() -> None:
+    """A name stops before its description. Actors without a link are left out."""
+    text = """Opening line.
+* [[Song Kang-ho]] as Kim Ki-taek ({{Korean|x}}), the father
+* '''[[Jo Yeo-jeong|Cho Yeo-jeong]]''' as [[Yeon-gyo]]: the mother
+* [[Heath Ledger]] as the Joker – a criminal
+* [[Karen Maruyama]] as Gawker after Butch's accident
+* Extra as Waiter
+"""
+    assert read_cast(text) == {
+        "Kim Ki-taek": "Song Kang-ho",
+        "Yeon-gyo": "Jo Yeo-jeong",
+        "the Joker": "Heath Ledger",
+        "Gawker": "Karen Maruyama",
+    }

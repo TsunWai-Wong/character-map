@@ -66,6 +66,8 @@ def make_settings(**overrides: Any) -> Settings:
         wikipedia_api_url="https://{wiki}.wikipedia.test/api.php",
         fandom_api_url="https://{wiki}.fandom.test/api.php",
         tvmaze_base_url="https://tvmaze.test",
+        tmdb_api_url="https://tmdb.test/3",
+        tmdb_image_url="https://img.tmdb.test/w500",
         llm_provider="gemini",
         gemini_model="gemini-test",
         decider_api="systemone",

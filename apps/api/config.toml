@@ -13,12 +13,15 @@ cache_dir = ".cache/http"
 cache_ttl_wikipedia_s = 86400
 cache_ttl_fandom_s = 86400
 cache_ttl_tvmaze_s = 86400
+cache_ttl_tmdb_s = 86400
 
 # The minimum seconds between calls to one API.
 rate_interval_wikipedia_s = 0.5
 rate_interval_fandom_s = 0.5
 # TVmaze allows 20 calls every 10 seconds.
 rate_interval_tvmaze_s = 0.5
+# TMDB allows about 40 calls a second.
+rate_interval_tmdb_s = 0.05
 
 # Wikipedia
 wikipedia_language = "en"
@@ -54,8 +57,14 @@ fandom_character_categories = ["character", "individual"]
 # A page with a character's exact name counts unless one of its categories
 # contains one of these words. Such a page only lists others.
 fandom_skip_categories = ["disambig"]
-# Fandom takes at most 50 names in one request.
+# Fandom and Wikipedia take at most 50 names in one request.
 photo_characters_max = 50
+# The longest side of a photo from Fandom or Wikipedia.
+photo_size_px = 500
+# An animated movie gets no photos of its actors, as they only lend their voices.
+# Wikipedia puts it in a category with this word, and TMDB in this genre.
+wikipedia_animation_category = "animated"
+tmdb_animation_genre = 16
 
 # Agent
 agent_max_steps = 8

@@ -48,6 +48,17 @@ one change. The title is the one in the chat's last `find_plot` call.
    "Saul's House".
 3. **TVmaze (series only).** The show's main cast, for the names still
    missing. TVmaze has no movies.
+4. **Wikipedia (movies only).** The article's cast list says who plays whom, as
+   in "Song Kang-ho as Kim Ki-taek". One more request gets the actors' photos.
+5. **TMDB (movies only).** The movie's cast, with more of the small roles. It is
+   off without `TMDB_ACCESS_TOKEN`.
+
+Wikipedia and TMDB show the actor, not the character. So an animated movie skips
+both, as its actors only lend their voices. Photos from Fandom and Wikipedia are
+scaled down to `photo_size_px`, because originals can take megabytes.
+
+The app does not credit photos yet. Before it goes public, Wikipedia's need their
+author and license, and TMDB asks for its logo and a notice.
 
 ## Fandom wiki names
 
