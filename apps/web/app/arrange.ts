@@ -19,6 +19,9 @@ const UNRELATED = 3
 // Cards in the same group are placed as if at most this many relations apart.
 const GROUPED = 1.5
 
+// How far unrelated cards slide at a time, in cells.
+const SLIDE = 0.1
+
 // Each start gives another layout. The best one is kept.
 const STARTS = 12
 
@@ -45,7 +48,8 @@ function arrange(
     if (cost < best.cost) best = { nodes: placed, cost }
   }
   const cleared = clearOutlines(best.nodes, groups, blocks)
-  return { nodes: cleared, edges: arrangeEdges(edges, cleared) }
+  const placed = closeGaps(cleared, edges, groups)
+  return { nodes: placed, edges: arrangeEdges(edges, placed) }
 }
 
 // The number of relations on the shortest way between each two cards
@@ -202,6 +206,66 @@ function clearOutlines(
     cleared = moveCards(nodes, spots)
   }
   return cleared
+}
+
+// Slides the cards that nothing joins to the largest cluster towards it. Each
+// cluster moves as one, and stops before it gets in the way.
+function closeGaps(nodes: CharacterNodeType[], edges: Edge[], groups: Group[]) {
+  const cost = layoutCost(nodes, edges)
+  const [main = [], ...others] = splitClusters(nodes, edges, groups)
+  let placed = nodes
+  for (const cluster of others)
+    for (let step = 0; step < 200; step++) {
+      const spots = currentSpots(placed)
+      const middle = (indexes: number[], axis: "x" | "y") =>
+        average(indexes.map((index) => spots[index]![axis]))
+      const x = middle(main, "x") - middle(cluster, "x")
+      const y = middle(main, "y") - middle(cluster, "y")
+      const distance = Math.hypot(x, y)
+      if (distance < SLIDE) break
+      const moving = cluster.map((index) => spots[index]!)
+      for (const spot of moving) {
+        spot.x += (x / distance) * SLIDE
+        spot.y += (y / distance) * SLIDE
+      }
+      const isOnCard = spots.some(
+        (spot) =>
+          !moving.includes(spot) &&
+          moving.some(
+            (a) => wayOut([a], [spot], "x") && wayOut([a], [spot], "y")
+          )
+      )
+      const next = moveCards(nodes, spots)
+      if (isOnCard || findOutsiders(next, groups).length) break
+      // Anything an edge runs into costs far more than 100.
+      if (layoutCost(next, edges) > cost + 100) break
+      placed = next
+    }
+  return placed
+}
+
+// Splits the cards, by index, into clusters that relations or groups join, the
+// largest first.
+function splitClusters(
+  nodes: CharacterNodeType[],
+  edges: Edge[],
+  groups: Group[]
+) {
+  let clusters = nodes.map((_, index) => [index])
+  const links = [
+    ...edges.map(({ source, target }) => [source, target]),
+    ...groups.map(({ members }) => members),
+  ]
+  for (const link of links) {
+    const joined = clusters.filter((cluster) =>
+      cluster.some((index) => link.includes(nodes[index]!.id))
+    )
+    const rest = clusters.filter((cluster) => !joined.includes(cluster))
+    clusters = [joined.flat(), ...rest]
+  }
+  return clusters
+    .filter((cluster) => cluster.length)
+    .sort((a, b) => b.length - a.length)
 }
 
 // How bad a layout looks, with every edge as a straight line between its cards.
