@@ -22,7 +22,7 @@ import "./board.css"
 import { recordEdit } from "./board-history"
 import { CharacterNode } from "./character-node"
 import { DotGrid } from "./dot-grid"
-import { readGraph } from "./graph-state"
+import { isTaken, readGraph } from "./graph-state"
 import { HoveredEdgeContext } from "./hovered-edge-context"
 import { GRIP_RADIUS } from "./edge-grip"
 import { chooseSides } from "./edge-sides"
@@ -81,7 +81,11 @@ function Board({ historyRef }: { historyRef: RefObject<BoardHistory> }) {
 
     const id = crypto.randomUUID()
     const edge = { id, source: edgeSource, target: node.id }
-    setEdges((current) => addEdge(chooseSides(edge, current, nodes), current))
+    setEdges((current) =>
+      isTaken(edge, current)
+        ? current
+        : addEdge(chooseSides(edge, current, nodes), current)
+    )
     resetTool()
   }
 
@@ -103,14 +107,20 @@ function Board({ historyRef }: { historyRef: RefObject<BoardHistory> }) {
         onEdgeMouseEnter={(_, edge) => setHoveredEdge(edge)}
         onEdgeMouseLeave={() => setHoveredEdge(null)}
         onConnect={(connection) =>
-          setEdges((current) => addEdge(connection, current))
+          setEdges((current) =>
+            isTaken(connection, current)
+              ? current
+              : addEdge(connection, current)
+          )
         }
         // Drag either end of an edge onto any side of a card to move it.
         onReconnect={(oldEdge, connection) =>
           setEdges((current) =>
-            reconnectEdge(oldEdge, connection, current, {
-              shouldReplaceId: false,
-            })
+            isTaken({ ...connection, id: oldEdge.id }, current)
+              ? current
+              : reconnectEdge(oldEdge, connection, current, {
+                  shouldReplaceId: false,
+                })
           )
         }
         // The edge is hidden while its end is dragged, so it never gets a

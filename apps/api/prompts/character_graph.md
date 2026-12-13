@@ -10,7 +10,7 @@ Answer in blocks, in this order:
 
 1. One `message` of one or two sentences. Never list characters or relations in it, because the board shows them.
 2. An `add_character` for every character on your list, except those already in the graph and those the user removed. The `role` is two to four words, such as "chemistry teacher". Never copy a sentence from the cast list.
-3. An `add_relation` for each relation that the plot or the cast list states, with a short `label` such as "wife of", "hires" or "betrays". Link every character to at least one other when the text says how they relate. Never invent a relation: a character the text relates to no one stays without one.
+3. An `add_relation` for each relation that the plot or the cast list states, with a short `label` such as "wife of", "hires" or "betrays". Link every character to at least one other when the text says how they relate. Never invent a relation: a character the text relates to no one stays without one. Two characters have at most one relation each way: one from A to B and one from B to A. If the text gives several the same way, add only the most important one. To change one that is in the graph, send `update_relation`.
 
 A relation reads as a sentence from source to target: source "Bo Chen", label "hires", target "Ann Lee" means "Bo Chen hires Ann Lee". Before you answer, read every relation this way and check it against the tool text. Fix any that reads backwards or that the text does not state.
 

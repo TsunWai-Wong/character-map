@@ -80,6 +80,22 @@ def test_add_relation_finds_characters(graph: GraphState, source: str) -> None:
     assert graph.relations[relation_id].source == "walter-1"
 
 
+def test_add_relation_allows_one_each_way(graph: GraphState) -> None:
+    """A relation back is fine, but a second one the same way is skipped."""
+    back = AddRelation(
+        type="add_relation", source="Jesse", target="Walter White", label="fears"
+    )
+    again = AddRelation(
+        type="add_relation", source="Walter White", target="Jesse", label="teaches"
+    )
+
+    assert len(apply_block(graph, back)) == 1
+    before = graph.model_copy(deep=True)
+    with pytest.raises(BlockSkipped, match="partner-1"):
+        apply_block(graph, again)
+    assert graph == before
+
+
 def test_updates_change_only_what_is_given(graph: GraphState) -> None:
     """An update without a role keeps the role."""
     rename = UpdateCharacter(type="update_character", id="jesse-1", name="Jesse P.")

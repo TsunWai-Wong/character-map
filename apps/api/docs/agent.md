@@ -40,8 +40,9 @@ curl -N localhost:8000/agent -H 'Content-Type: application/json' \
   a blank line between blocks.
 - The other blocks edit the graph of characters and relations. Each one goes
   out as a `STATE_DELTA` as soon as it is complete. The run starts from the
-  graph in `state`, `{ characters, relations }`, both keyed by id. A block that
-  can't be applied is skipped, and the run records why.
+  graph in `state`, `{ characters, relations }`, both keyed by id. Two characters
+  have at most one relation each way. A block that can't be applied, such as a
+  second one, is skipped, and the run records why.
 - A `remove_character` block waits for the user. The run then ends with an
   `interrupt` outcome that lists the `names`. The next run's `resume` answers
   it with `{ interruptId, status, payload }`:

@@ -42,8 +42,9 @@ function edgeCurve(edge: Edge, edges: Edge[], nodes: Node[]) {
   }
   return {
     source,
+    c1,
+    c2,
     target,
-    path: `M ${source.x},${source.y} C ${c1.x},${c1.y} ${c2.x},${c2.y} ${target.x},${target.y}`,
     at,
     label: at(labelPlace(edge, edges)),
   }

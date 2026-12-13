@@ -152,7 +152,8 @@ def apply_block(graph: GraphState, block: GraphBlock) -> list[JsonObject]:
         The same change as JSON Patch operations. Empty if nothing changed.
 
     Raises:
-        BlockSkipped: The block names an item that is not in the graph.
+        BlockSkipped: The block names an item that is not in the graph, or adds
+            a second relation from one character to another.
     """
     match block:
         case AddCharacter():
@@ -170,6 +171,7 @@ def apply_block(graph: GraphState, block: GraphBlock) -> list[JsonObject]:
                 target=get_character_id(graph, block.target),
                 label=block.label,
             )
+            _check_no_relation(graph, relation.source, relation.target)
             relation_id = _make_id(block.label)
             graph.relations[relation_id] = relation
             value = relation.model_dump(exclude_none=True)
@@ -237,6 +239,14 @@ def get_character_id(graph: GraphState, name_or_id: str) -> str:
     if character_id is None:
         raise BlockSkipped(f"No character {name_or_id!r} in the graph.")
     return character_id
+
+
+def _check_no_relation(graph: GraphState, source: str, target: str) -> None:
+    """Raise BlockSkipped if a relation already goes from source to target."""
+    for relation_id, relation in graph.relations.items():
+        if (relation.source, relation.target) == (source, target):
+            written = graph.write_relation(relation)
+            raise BlockSkipped(f"Relation {relation_id!r} is there: {written}.")
 
 
 def _get_relation(graph: GraphState, relation_id: str) -> Relation:

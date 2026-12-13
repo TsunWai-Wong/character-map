@@ -25,6 +25,17 @@ function readGraph(nodes: CharacterNodeType[], edges: Edge[]): GraphState {
   }
 }
 
+// Whether another edge already goes from the same card to the same card. Two
+// characters have at most one relation each way.
+function isTaken(
+  { id, source, target }: { id?: string; source: string; target: string },
+  edges: Edge[]
+) {
+  return edges.some(
+    (edge) => edge.id !== id && edge.source === source && edge.target === target
+  )
+}
+
 // What the user has selected, which the graph doesn't show.
 function readSelection(flow: Flow): Context[] {
   const ids = [...flow.getNodes(), ...flow.getEdges()]
@@ -114,11 +125,13 @@ function applyChange(
   }
 }
 
-// Draws a relation, unless the user deleted either of its cards.
+// Draws a relation, unless the user deleted either of its cards or drew the
+// same one.
 function addRelation(flow: Flow, id: string, relation: Relation) {
   if (!flow.getNode(relation.source) || !flow.getNode(relation.target)) return
   const edge = { id, ...relation }
+  if (isTaken(edge, flow.getEdges())) return
   flow.addEdges(chooseSides(edge, flow.getEdges(), flow.getNodes()))
 }
 
-export { applyEdit, placeBelow, readGraph, readSelection }
+export { applyEdit, isTaken, placeBelow, readGraph, readSelection }
