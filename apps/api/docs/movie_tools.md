@@ -51,12 +51,12 @@ one change. The title is the one in the chat's last `find_plot` call.
 
 ## Fandom wiki names
 
-Fandom has no open cross-wiki search; it is behind a bot check. The wiki is
-guessed from the title ("Breaking Bad" → `breakingbad`). Fandom redirects
-moved wikis, such as `sherlock` to `bakerstreet`. For photos, a title that
-starts with "The" is also tried without it, as "The Matrix" is on `matrix`.
-The model can pass `fandom_wiki` to `find_plot`, and photos then try that
-first.
+Fandom has no open cross-wiki search; it is behind a bot check. So the model
+must name the wiki in `find_plot`'s `fandom_wiki`. The title alone is not enough:
+"The Empire Strikes Back" is on `starwars`. If that wiki does not exist, photos
+try the title ("Breaking Bad" → `breakingbad`), then the title without "The", as
+"The Matrix" is on `matrix`. Fandom redirects moved wikis, such as `sherlock` to
+`bakerstreet`.
 
 ## Rate limits
 
