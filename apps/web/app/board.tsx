@@ -101,7 +101,10 @@ function Board({ historyRef }: { historyRef: RefObject<BoardHistory> }) {
   }
 
   return (
-    <HoveredEdgeContext value={hoveredEdge}>
+    <HoveredEdgeContext
+      // An edge deleted while hovered never gets a mouse leave, so look it up.
+      value={edges.find((edge) => edge.id === hoveredEdge?.id) ?? null}
+    >
       <ReactFlow
         className={cn(
           tool === "node" && "adding-node",
