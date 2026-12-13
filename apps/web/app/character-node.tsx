@@ -25,21 +25,26 @@ function CharacterNode({
   const linked = hoveredEdge?.source === id || hoveredEdge?.target === id
   const { glide } = use(GlideContext)
   const from = glide?.cards.get(id)
-  const { groups, draft } = use(GroupsContext)
+  const { groups, draft, activeId } = use(GroupsContext)
   const ownGroups = groups.filter((group) => group.members.includes(id))
+  // A hovered edge only lights up its own two cards.
+  const activeGroup =
+    !hoveredEdge && ownGroups.find((group) => group.id === activeId)
 
   return (
     <div
-      style={
-        glide && from
-          ? {
-              translate: `${(from.x - positionAbsoluteX) * glide.remaining}px ${(from.y - positionAbsoluteY) * glide.remaining}px`,
-            }
-          : undefined
-      }
+      style={{
+        ["--group" as string]: activeGroup && GROUP_COLORS[activeGroup.color],
+        translate:
+          glide && from
+            ? `${(from.x - positionAbsoluteX) * glide.remaining}px ${(from.y - positionAbsoluteY) * glide.remaining}px`
+            : undefined,
+      }}
       className={cn(
         "flex h-32 w-72 animate-in gap-3 rounded-xl border border-black/10 bg-background p-2 shadow-sm transition-[border-color,box-shadow] animation-duration-300 fade-in motion-reduce:animate-none",
-        selected && "ring-2 ring-am-blue",
+        // In the group that lights up: the same halo, in its colour.
+        activeGroup && "border-(--group) ring-6 ring-(--group)/25 delay-100",
+        selected && "ring-2 ring-am-blue delay-0",
         // Linked by the hovered edge: blue border and a soft halo.
         linked && "border-am-blue ring-6 ring-am-blue/15",
         // While a group is open, a click anywhere on the card only picks it.

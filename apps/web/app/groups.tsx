@@ -15,31 +15,47 @@ const GROUP_COLORS: Record<GroupColor, string> = {
 }
 
 // The groups as the board shows them, and as saved. They differ in the draft:
-// the group that is open in the box.
+// the group that is open in the box. The active group, by id, lights up: the
+// draft, or else the one under the pointer.
 const GroupsContext = createContext<{
   groups: Group[]
   saved: Group[]
   setSaved: (groups: Group[]) => void
   draft: Group | null
   setDraft: (draft: Group | null) => void
+  activeId?: string
+  setHoveredId: (id?: string) => void
 }>({
   groups: [],
   saved: [],
   setSaved: () => {},
   draft: null,
   setDraft: () => {},
+  setHoveredId: () => {},
 })
 
 function GroupsProvider({ children }: { children: ReactNode }) {
   const [saved, setSaved] = useState<Group[]>([])
   const [draft, setDraft] = useState<Group | null>(null)
+  const [hoveredId, setHoveredId] = useState<string>()
+  const activeId = draft?.id ?? hoveredId
   const isNew = draft !== null && !saved.some(({ id }) => id === draft.id)
   const groups = isNew
     ? [...saved, draft]
     : saved.map((group) => (group.id === draft?.id ? draft : group))
 
   return (
-    <GroupsContext value={{ groups, saved, setSaved, draft, setDraft }}>
+    <GroupsContext
+      value={{
+        groups,
+        saved,
+        setSaved,
+        draft,
+        setDraft,
+        activeId,
+        setHoveredId,
+      }}
+    >
       {children}
     </GroupsContext>
   )

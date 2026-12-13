@@ -22,7 +22,7 @@ function GroupOutlines({
   nodes: CharacterNodeType[]
   onOpen: (group: Group) => void
 }) {
-  const { groups, draft } = use(GroupsContext)
+  const { groups, draft, activeId, setHoveredId } = use(GroupsContext)
   const { glide } = use(GlideContext)
 
   // Where each card is drawn now, by its centre.
@@ -56,9 +56,11 @@ function GroupOutlines({
               .map(({ x, y }) => `${x},${y}`)
               .join(" ")}
             fill={GROUP_COLORS[group.color]}
-            fillOpacity={0.07}
+            fillOpacity={group.id === activeId ? 0.12 : 0.07}
             stroke={GROUP_COLORS[group.color]}
-            strokeWidth={3}
+            strokeWidth={group.id === activeId ? 4 : 3}
+            // The delay keeps groups calm while the pointer only passes by.
+            className="transition-[fill-opacity,stroke-width] delay-100 motion-reduce:transition-none"
           />
         ))}
       </svg>
@@ -82,6 +84,11 @@ function GroupOutlines({
                 // Another group can't be opened over unsaved changes.
                 disabled={draft !== null}
                 onClick={() => onOpen(group)}
+                // Before the board picks the group whose outline is here.
+                onMouseMove={(event) => {
+                  event.stopPropagation()
+                  setHoveredId(group.id)
+                }}
                 className="nopan pointer-events-auto max-w-72 truncate rounded-full px-3.5 py-0.5 text-xl font-semibold text-white"
                 style={{ backgroundColor: GROUP_COLORS[group.color] }}
               >

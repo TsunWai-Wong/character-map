@@ -1,6 +1,6 @@
 import { CARD } from "./edge-curve"
 import { turn } from "./edge-sides"
-import type { Vector } from "./types"
+import type { CharacterNodeType, Group, Vector } from "./types"
 
 // Space between the cards of a group and its border.
 const PADDING = 28
@@ -42,4 +42,27 @@ function halfHull(points: Vector[]) {
   return hull.slice(0, -1)
 }
 
-export { outlineCards, PADDING }
+function isInside(point: Vector, outline: Vector[]) {
+  return (
+    outline.length > 0 &&
+    outline.every((b, index) => turn(outline.at(index - 1)!, b, point) >= 0)
+  )
+}
+
+// The group whose outline a point is in. Where they overlap, the one with the
+// fewest members.
+function findGroupAt(
+  point: Vector,
+  groups: Group[],
+  nodes: CharacterNodeType[]
+) {
+  return groups
+    .filter(({ members }) => {
+      const cards = nodes.filter(({ id }) => members.includes(id))
+      const centres = cards.map(({ position }) => position)
+      return isInside(point, outlineCards(centres, PADDING))
+    })
+    .sort((a, b) => a.members.length - b.members.length)[0]
+}
+
+export { findGroupAt, isInside, outlineCards, PADDING }

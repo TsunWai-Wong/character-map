@@ -1,8 +1,8 @@
 import type { Edge } from "@xyflow/react"
 
-import { outlineCards, PADDING } from "./card-outline"
+import { isInside, outlineCards, PADDING } from "./card-outline"
 import { CARD } from "./edge-curve"
-import { chooseSides, edgeCost, outlineEdge, turn } from "./edge-sides"
+import { chooseSides, edgeCost, outlineEdge } from "./edge-sides"
 import type { CharacterNodeType, Group, Vector } from "./types"
 
 // Room for one card and the labels around it. Cards are placed in cells, then
@@ -311,13 +311,9 @@ function findOutsiders(nodes: CharacterNodeType[], groups: Group[]) {
     const centres = nodes
       .filter(({ id }) => members.includes(id))
       .map(({ position }) => position)
-    if (!centres.length) return []
     const outline = outlineCards(centres, PADDING, size)
     return nodes.flatMap(({ id, position }, index) => {
-      const isUnder = outline.every(
-        (b, i) => turn(outline.at(i - 1)!, b, position) >= 0
-      )
-      if (members.includes(id) || !isUnder) return []
+      if (members.includes(id) || !isInside(position, outline)) return []
       const x = position.x - average(centres.map((centre) => centre.x))
       const y = position.y - average(centres.map((centre) => centre.y))
       const distance = Math.hypot(x, y) || 1
