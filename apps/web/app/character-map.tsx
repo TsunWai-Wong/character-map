@@ -14,7 +14,7 @@ import type { BoardHistory } from "./types"
 // agent with the next message.
 function CharacterMap({ suggestedQueries }: { suggestedQueries: string[] }) {
   const historyRef = useRef<BoardHistory>({
-    graph: { characters: {}, relations: {} },
+    graph: { characters: {}, relations: {}, groups: {} },
     by: "user",
     edits: [],
   })

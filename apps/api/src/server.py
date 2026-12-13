@@ -2,7 +2,7 @@
 
 import logging
 import threading
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from queue import Queue
 
 from ag_ui.core import (
@@ -32,7 +32,7 @@ from agent.monitoring import setup_tracing
 from agent.prompts import PromptRegistry
 from agent.providers import AllModelsFailed
 from agent.session import Session
-from gen_ui.graph import Edit, GraphState, describe_edits
+from gen_ui.graph import Character, Edit, GraphState, Group, describe_edits
 from gen_ui.stream import UiStream
 from src.config import NonBlankStr, Settings
 from src.main import build_agent
@@ -309,7 +309,7 @@ def _ask_agent(
 def _build_interrupt(
     state: RunState, graph: GraphState
 ) -> RunFinishedInterruptOutcome | None:
-    """Ask the user about the characters a run wants to remove.
+    """Ask the user about the characters and groups a run wants to remove.
 
     Args:
         state: The finished run.
@@ -319,15 +319,23 @@ def _build_interrupt(
         One interrupt that names them all. None if nothing is on hold.
     """
     blocks = [event.data["block"] for event in state.list_events("block_held")]
-    held = dict.fromkeys(b["id"] for b in blocks if b["type"] == "remove_character")
+    items: dict[str, Mapping[str, Character | Group]] = {
+        "remove_character": graph.characters,
+        "remove_group": graph.groups,
+    }
+    held = dict.fromkeys((b["type"], b["id"]) for b in blocks if b["type"] in items)
     if not held:
         return None
-    names = [graph.characters[id_].name or "unnamed" for id_ in held]
+    removals = [
+        {
+            "kind": block_type.removeprefix("remove_"),
+            "name": items[block_type][id_].name or "unnamed",
+        }
+        for block_type, id_ in held
+    ]
     return RunFinishedInterruptOutcome(
         interrupts=[
-            Interrupt(
-                id=state.run_id, reason="remove_characters", metadata={"names": names}
-            )
+            Interrupt(id=state.run_id, reason="remove", metadata={"removals": removals})
         ]
     )
 

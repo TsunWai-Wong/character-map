@@ -2,7 +2,13 @@ import type { Context, JsonPatchOperation } from "@ag-ui/client"
 import type { Edge, ReactFlowInstance } from "@xyflow/react"
 
 import { chooseSides } from "./edge-sides"
-import type { CharacterNodeType, GraphState, Relation, Vector } from "./types"
+import type {
+  CharacterNodeType,
+  GraphState,
+  Group,
+  Relation,
+  Vector,
+} from "./types"
 import { FIT_VIEW_OPTIONS } from "./zoom-bar"
 
 type Flow = ReactFlowInstance<CharacterNodeType>
@@ -12,8 +18,14 @@ const CARDS_PER_ROW = 5
 const COLUMN_WIDTH = 320
 const ROW_HEIGHT = 240
 
-// The board as the agent sees it, without positions.
-function readGraph(nodes: CharacterNodeType[], edges: Edge[]): GraphState {
+// The board as the agent sees it, without positions. Groups leave out members
+// whose card is gone, and a group without any is gone too.
+function readGraph(
+  nodes: CharacterNodeType[],
+  edges: Edge[],
+  groups: Group[]
+): GraphState {
+  const isOnBoard = (id: string) => nodes.some((node) => node.id === id)
   return {
     characters: Object.fromEntries(nodes.map((node) => [node.id, node.data])),
     relations: Object.fromEntries(
@@ -21,6 +33,14 @@ function readGraph(nodes: CharacterNodeType[], edges: Edge[]): GraphState {
         id,
         { source, target, label: label as string | undefined },
       ])
+    ),
+    groups: Object.fromEntries(
+      groups
+        .filter(({ members }) => members.some(isOnBoard))
+        .map(({ id, name, color, members }) => [
+          id,
+          { name, color, members: members.filter(isOnBoard) },
+        ])
     ),
   }
 }
@@ -71,25 +91,43 @@ function placeBelow(nodes: CharacterNodeType[]): () => Vector {
 // any difference from the board is the user's.
 function applyEdit(
   flow: Flow,
+  setGroups: (update: (groups: Group[]) => Group[]) => void,
+  board: GraphState,
   seen: GraphState,
   changes: JsonPatchOperation[],
   nextPosition: () => Vector
 ) {
-  const board = readGraph(flow.getNodes(), flow.getEdges())
   const isUserEdited = ({ op, path }: JsonPatchOperation) => {
     const [, kind, id = "", field] = path.split("/")
     const key = kind as keyof GraphState
     const mine: Record<string, unknown> = board[key][id] ?? {}
     const theirs: Record<string, unknown> = seen[key][id] ?? {}
     const fields = op === "remove" ? Object.keys(mine) : field ? [field] : []
-    return fields.some((name) => mine[name] !== theirs[name])
+    return fields.some(
+      (name) => JSON.stringify(mine[name]) !== JSON.stringify(theirs[name])
+    )
   }
 
   // A card is removed together with its relations, so keep all or none.
   if (changes.some((change) => change.op === "remove" && isUserEdited(change)))
     return
-  for (const change of changes)
-    if (!isUserEdited(change)) applyChange(flow, change, nextPosition)
+  for (const change of changes) {
+    if (isUserEdited(change)) continue
+    if (change.path.startsWith("/groups/"))
+      setGroups((groups) => changeGroup(groups, change))
+    else applyChange(flow, change, nextPosition)
+  }
+}
+
+// Applies one change to the groups. Its path is like those of applyChange.
+function changeGroup(groups: Group[], change: JsonPatchOperation): Group[] {
+  const [, , id = "", field] = change.path.split("/")
+  if (change.op === "remove") return groups.filter((group) => group.id !== id)
+  if (change.op !== "add") return groups
+  if (!field) return [...groups, { id, ...change.value }]
+  return groups.map((group) =>
+    group.id === id ? { ...group, [field]: change.value } : group
+  )
 }
 
 // Applies one change to the board. Its path names the item, such as

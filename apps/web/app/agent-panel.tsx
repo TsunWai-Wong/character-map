@@ -18,7 +18,7 @@ import { cn } from "@workspace/ui/lib/utils"
 
 import { AgentComposer, FADE_IN, FADE_OUT } from "./agent-composer"
 import { ChatMessages } from "./chat-messages"
-import { applyEdit, placeBelow, readGraph, readSelection } from "./graph-state"
+import { applyEdit, placeBelow, readSelection } from "./graph-state"
 import { GroupsContext } from "./groups"
 import type {
   BoardHistory,
@@ -26,6 +26,7 @@ import type {
   ChatMessage,
   ContextUsage,
   GraphState,
+  Removal,
   Step,
 } from "./types"
 import { useArrangeBoard } from "./use-arrange-board"
@@ -48,7 +49,7 @@ function AgentPanel({
   const [agent] = useState(() => new HttpAgent({ url: AGENT_URL }))
   const flow = useReactFlow<CharacterNodeType>()
   const arrangeBoard = useArrangeBoard()
-  const { groups } = use(GroupsContext)
+  const { groups, setSaved } = use(GroupsContext)
   // The user can change groups during a run, so its end needs the latest.
   const groupsRef = useRef(groups)
   useEffect(() => {
@@ -61,12 +62,12 @@ function AgentPanel({
   const [minimized, setMinimized] = useState(false)
   // How full the model's context was at its latest call, from 0 to 1.
   const [contextUsed, setContextUsed] = useState(0)
-  // The characters the agent wants to remove, while it waits for a yes or no.
-  const [toRemove, setToRemove] = useState<string[]>([])
+  // What the agent wants to remove, while it waits for a yes or no.
+  const [toRemove, setToRemove] = useState<Removal[]>([])
   const [isPending, startTransition] = useTransition()
 
   function add(
-    role: "user" | "agent",
+    role: "user" | "agent" | "warning",
     text: string,
     id: string = crypto.randomUUID()
   ) {
@@ -85,7 +86,7 @@ function AgentPanel({
   }
 
   function answerRemoval(approved: boolean) {
-    const names = toRemove.join(", ")
+    const names = toRemove.map(({ name }) => name).join(", ")
     run(
       { status: "resolved", payload: approved },
       approved
@@ -103,13 +104,14 @@ function AgentPanel({
       ...answer,
     }))
     setToRemove([])
-    agent.setState(readGraph(flow.getNodes(), flow.getEdges()))
     const history = historyRef.current
+    agent.setState(history.graph)
     const edits = history.edits
     history.edits = []
     let wereEditsRead = false
     const hadCards = flow.getNodes().length > 0
     let needsArranging = false
+    const madeGroups: string[] = []
     const nextPosition = placeBelow(flow.getNodes())
     const workId = crypto.randomUUID()
     setMessages((current) => [
@@ -160,13 +162,23 @@ function AgentPanel({
               // Draw now, so the next change finds the cards this one adds.
               history.by = "agent"
               flushSync(() =>
-                applyEdit(flow, state as GraphState, event.delta, nextPosition)
+                applyEdit(
+                  flow,
+                  setSaved,
+                  history.graph,
+                  state as GraphState,
+                  event.delta,
+                  nextPosition
+                )
               )
               history.by = "user"
-              // A longer path is one field, such as a name or a role.
-              needsArranging ||= event.delta.some(
-                ({ path }) => path.split("/").length === 3
-              )
+              for (const change of event.delta) {
+                const [, kind, , field] = change.path.split("/")
+                // Other fields, such as a name or a role, move nothing.
+                needsArranging ||= !field || field === "members"
+                if (kind === "groups" && !field && change.op === "add")
+                  madeGroups.push(change.value.name)
+              }
             },
             onCustomEvent: ({ event }) => {
               if (event.name === "chat_title") setTitle(event.value as string)
@@ -194,6 +206,11 @@ function AgentPanel({
         add("agent", FAILED)
       }
       if (needsArranging) arrangeBoard(groupsRef.current, hadCards)
+      if (madeGroups.length)
+        add(
+          "warning",
+          `The agent made ${madeGroups.length === 1 ? "a group" : `${madeGroups.length} groups`}: ${madeGroups.join(", ")}. Check the members, they may be wrong.`
+        )
       // The run failed early, or only removed or kept characters, so the model
       // has not seen these. The next message sends them again.
       if (!wereEditsRead) history.edits.unshift(...edits)
@@ -204,7 +221,7 @@ function AgentPanel({
       )
       // After a failed run, the last question is still open.
       const [question] = agent.pendingInterrupts
-      setToRemove(question?.metadata?.names ?? [])
+      setToRemove(question?.metadata?.removals ?? [])
       if (question) setMinimized(false)
     })
   }

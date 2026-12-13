@@ -38,15 +38,16 @@ curl -N localhost:8000/agent -H 'Content-Type: application/json' \
 - The model answers in JSON, as a list of blocks, but clients never see it.
   The server sends only the text of the `message` blocks, as one message with
   a blank line between blocks.
-- The other blocks edit the graph of characters and relations. Each one goes
+- The other blocks edit the graph of characters, relations and groups. Each one goes
   out as a `STATE_DELTA` as soon as it is complete. The run starts from the
-  graph in `state`, `{ characters, relations }`, both keyed by id. Two characters
+  graph in `state`, `{ characters, relations, groups }`, all keyed by id. Two characters
   have at most one relation each way. A block that can't be applied, such as a
   second one, is skipped, and the run records why.
-- A `remove_character` block waits for the user. The run then ends with an
-  `interrupt` outcome that lists the `names`. The next run's `resume` answers
+- A `remove_character` or `remove_group` block waits for the user. The run then
+  ends with an `interrupt` outcome that lists the `removals`, each
+  `{ kind, name }`. The next run's `resume` answers
   it with `{ interruptId, status, payload }`:
-  - `resolved` with `payload: true` removes the characters, and with `false`
+  - `resolved` with `payload: true` removes them, and with `false`
     keeps them. Such a run makes no model call.
   - `cancelled` keeps them too, and the run answers the new user message.
 - Before the user's message, the model reads a `[Board update]` note with what
@@ -108,8 +109,8 @@ The code is in three folders:
    - `StepBudget` caps the steps of a run.
    - `TieredApproval` blocks or pauses tool calls that match
      `tool_blocked_rules` or `tool_approval_rules`. On a pause, the CLI
-     asks `y/N`. `UiStream` checks each `remove_character` block here too, as
-     if it were a tool call. The rule for it is in `config.toml`.
+     asks `y/N`. `UiStream` checks each `remove_character` and `remove_group`
+     block here too, as if it were a tool call. The rule for it is in `config.toml`.
    - `ToolResultSanitizer` caps tool output at `tool_output_max_chars`. It
      also marks the output as data with an evidence id, such as `E1`.
    - `ContextBudget` summarizes older runs when a call's input passes

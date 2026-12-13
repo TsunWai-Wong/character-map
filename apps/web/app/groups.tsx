@@ -1,4 +1,10 @@
-import { createContext, useState, type ReactNode } from "react"
+import {
+  createContext,
+  useState,
+  type Dispatch,
+  type ReactNode,
+  type SetStateAction,
+} from "react"
 
 import type { CharacterNodeType, Group, GroupColor } from "./types"
 
@@ -20,7 +26,7 @@ const GROUP_COLORS: Record<GroupColor, string> = {
 const GroupsContext = createContext<{
   groups: Group[]
   saved: Group[]
-  setSaved: (groups: Group[]) => void
+  setSaved: Dispatch<SetStateAction<Group[]>>
   draft: Group | null
   setDraft: (draft: Group | null) => void
   activeId?: string

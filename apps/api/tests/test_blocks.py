@@ -14,12 +14,15 @@ def test_schema_has_no_const() -> None:
     types = [block["properties"]["type"]["enum"] for block in schema["$defs"].values()]
     assert sorted(types) == [
         ["add_character"],
+        ["add_group"],
         ["add_photos"],
         ["add_relation"],
         ["message"],
         ["remove_character"],
+        ["remove_group"],
         ["remove_relation"],
         ["update_character"],
+        ["update_group"],
         ["update_relation"],
     ]
     assert '"const"' not in json.dumps(schema)

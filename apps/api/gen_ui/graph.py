@@ -2,7 +2,8 @@
 
 import re
 import secrets
-from typing import Literal
+from collections.abc import Mapping
+from typing import Literal, get_args
 
 from pydantic import BaseModel, Field
 
@@ -10,11 +11,15 @@ from agent.models import JsonObject
 
 from .blocks import (
     AddCharacter,
+    AddGroup,
     AddRelation,
     GraphBlock,
+    GroupColor,
     RemoveCharacter,
+    RemoveGroup,
     RemoveRelation,
     UpdateCharacter,
+    UpdateGroup,
     UpdateRelation,
 )
 
@@ -39,11 +44,20 @@ class Relation(BaseModel):
     label: str | None = None
 
 
+class Group(BaseModel):
+    """Characters that belong together. The members are character ids."""
+
+    name: str
+    color: GroupColor
+    members: list[str]
+
+
 class GraphState(BaseModel):
-    """The characters and relations, by id. The panel and the agent share it."""
+    """The characters, relations and groups, by id. The panel and the agent share it."""
 
     characters: dict[str, Character] = Field(default_factory=dict)
     relations: dict[str, Relation] = Field(default_factory=dict)
+    groups: dict[str, Group] = Field(default_factory=dict)
 
     def __str__(self) -> str:
         """Write the graph as short lines with ids, for the model to read."""
@@ -55,12 +69,18 @@ class GraphState(BaseModel):
             f"- {relation_id}: {self.write_relation(relation)}"
             for relation_id, relation in self.relations.items()
         ]
+        groups = [
+            f"- {group_id}: {self.write_group(group)}"
+            for group_id, group in self.groups.items()
+        ]
         return "\n".join(
             [
                 "Characters in the graph:",
                 *(characters or ["none"]),
                 "Relations in the graph:",
                 *(relations or ["none"]),
+                "Groups in the graph:",
+                *(groups or ["none"]),
             ]
         )
 
@@ -70,13 +90,18 @@ class GraphState(BaseModel):
         target = self.characters[relation.target].name or "unnamed"
         return f"{source} -- {relation.label or 'no label'} --> {target}"
 
+    def write_group(self, group: Group) -> str:
+        """Write a group with names, such as "Cooks (blue): Walter, Jesse"."""
+        names = [self.characters[id_].name or "unnamed" for id_ in group.members]
+        return f"{group.name} ({group.color}): {', '.join(names)}"
+
 
 class Change(BaseModel):
     """One item of an edit. An added one has no before, a removed one no after."""
 
     id: str
-    before: Character | Relation | None = None
-    after: Character | Relation | None = None
+    before: Character | Relation | Group | None = None
+    after: Character | Relation | Group | None = None
 
 
 class Edit(BaseModel):
@@ -126,10 +151,16 @@ def _write_change(change: Change, named: GraphState) -> str:
     Returns:
         The change, such as "added Hank (no role)".
     """
-    before, after = (
-        named.write_relation(item) if isinstance(item, Relation) else str(item)
-        for item in (change.before, change.after)
-    )
+    texts = []
+    for item in (change.before, change.after):
+        match item:
+            case Relation():
+                texts.append(named.write_relation(item))
+            case Group():
+                texts.append(named.write_group(item))
+            case _:
+                texts.append(str(item))
+    before, after = texts
     if change.before is None:
         return f"added {after}"
     if change.after is None:
@@ -152,12 +183,13 @@ def apply_block(graph: GraphState, block: GraphBlock) -> list[JsonObject]:
         The same change as JSON Patch operations. Empty if nothing changed.
 
     Raises:
-        BlockSkipped: The block names an item that is not in the graph, or adds
-            a second relation from one character to another.
+        BlockSkipped: The block names an item that is not in the graph, leaves a
+            group empty, or adds a second group with a name or a second relation
+            from one character to another.
     """
     match block:
         case AddCharacter():
-            if _find_character(graph, block.name):
+            if _find_item(graph.characters, block.name):
                 return []
             character = Character(name=block.name, role=block.role)
             character_id = _make_id(block.name)
@@ -200,45 +232,138 @@ def apply_block(graph: GraphState, block: GraphBlock) -> list[JsonObject]:
             ]
             for relation_id in relation_ids:
                 del graph.relations[relation_id]
+            group_changes = _leave_groups(graph, character_id)
             del graph.characters[character_id]
             paths = [f"/relations/{relation_id}" for relation_id in relation_ids]
             paths.append(f"/characters/{character_id}")
-            return [{"op": "remove", "path": path} for path in paths]
+            return [*group_changes, *({"op": "remove", "path": path} for path in paths)]
 
         case RemoveRelation():
             _get_relation(graph, block.id)
             del graph.relations[block.id]
             return [{"op": "remove", "path": f"/relations/{block.id}"}]
 
+        case AddGroup():
+            if same := _find_item(graph.groups, block.name):
+                raise BlockSkipped(f"Group {same!r} is there. Send update_group.")
+            group = Group(
+                name=block.name,
+                color=block.color or _pick_color(graph),
+                members=_change_members(graph, [], block.members, []),
+            )
+            group_id = _make_id(block.name)
+            graph.groups[group_id] = group
+            return [_set_value(f"/groups/{group_id}", group.model_dump())]
 
-def _find_character(graph: GraphState, name_or_id: str) -> str | None:
-    """Return the id of a character.
+        case UpdateGroup():
+            group_id = get_group_id(graph, block.id)
+            group = graph.groups[group_id]
+            changes = block.model_dump(include={"name", "color"}, exclude_none=True)
+            if block.add_members or block.remove_members:
+                changes["members"] = _change_members(
+                    graph, group.members, block.add_members, block.remove_members
+                )
+            for field, value in changes.items():
+                setattr(group, field, value)
+            return [
+                _set_value(f"/groups/{group_id}/{field}", value)
+                for field, value in changes.items()
+            ]
+
+        case RemoveGroup():
+            group_id = get_group_id(graph, block.id)
+            del graph.groups[group_id]
+            return [{"op": "remove", "path": f"/groups/{group_id}"}]
+
+
+def _find_item(items: Mapping[str, Character | Group], name_or_id: str) -> str | None:
+    """Return the id of a character or a group.
 
     The model also makes up ids from names, such as "walter-white", so names
     match once both are written that way.
 
     Args:
-        graph: The graph to look in.
-        name_or_id: What the model called the character.
+        items: The characters or groups to look in, by id.
+        name_or_id: What the model called it.
 
     Returns:
-        The id, or None if no character matches.
+        The id, or None if nothing matches.
     """
-    if name_or_id in graph.characters:
+    if name_or_id in items:
         return name_or_id
     slug = _make_slug(name_or_id)
-    for character_id, character in graph.characters.items():
-        if _make_slug(character.name) == slug:
-            return character_id
-    return None
+    return next((id_ for id_, i in items.items() if _make_slug(i.name) == slug), None)
 
 
 def get_character_id(graph: GraphState, name_or_id: str) -> str:
     """Return the id of a character, or raise BlockSkipped."""
-    character_id = _find_character(graph, name_or_id)
+    character_id = _find_item(graph.characters, name_or_id)
     if character_id is None:
         raise BlockSkipped(f"No character {name_or_id!r} in the graph.")
     return character_id
+
+
+def get_group_id(graph: GraphState, name_or_id: str) -> str:
+    """Return the id of a group, or raise BlockSkipped."""
+    group_id = _find_item(graph.groups, name_or_id)
+    if group_id is None:
+        raise BlockSkipped(f"No group {name_or_id!r} in the graph.")
+    return group_id
+
+
+def _change_members(
+    graph: GraphState, members: list[str], added: list[str], removed: list[str]
+) -> list[str]:
+    """Add and remove members of a group.
+
+    Args:
+        graph: The graph with the characters.
+        members: The ids of the members now.
+        added: What the model called those to add.
+        removed: What the model called those to remove.
+
+    Returns:
+        The ids of the members after it, each once.
+
+    Raises:
+        BlockSkipped: A character is unknown, or no member is left.
+    """
+    added = [get_character_id(graph, name) for name in added]
+    removed = [get_character_id(graph, name) for name in removed]
+    members = [id_ for id_ in dict.fromkeys(members + added) if id_ not in removed]
+    if not members:
+        raise BlockSkipped("A group needs members. To remove it, send remove_group.")
+    return members
+
+
+def _pick_color(graph: GraphState) -> GroupColor:
+    """Return the first color that no group has, or the first of all."""
+    colors: tuple[GroupColor, ...] = get_args(GroupColor)
+    used = {group.color for group in graph.groups.values()}
+    return next((color for color in colors if color not in used), colors[0])
+
+
+def _leave_groups(graph: GraphState, character_id: str) -> list[JsonObject]:
+    """Take a character out of its groups. A group left empty goes too.
+
+    Args:
+        graph: The graph to change.
+        character_id: The character.
+
+    Returns:
+        The same change as JSON Patch operations.
+    """
+    changes: list[JsonObject] = []
+    for group_id, group in list(graph.groups.items()):
+        if character_id not in group.members:
+            continue
+        group.members = [id_ for id_ in group.members if id_ != character_id]
+        if group.members:
+            changes.append(_set_value(f"/groups/{group_id}/members", group.members))
+        else:
+            del graph.groups[group_id]
+            changes.append({"op": "remove", "path": f"/groups/{group_id}"})
+    return changes
 
 
 def _check_no_relation(graph: GraphState, source: str, target: str) -> None:
@@ -256,7 +381,7 @@ def _get_relation(graph: GraphState, relation_id: str) -> Relation:
     return graph.relations[relation_id]
 
 
-def _set_value(path: str, value: JsonObject | str) -> JsonObject:
+def _set_value(path: str, value: JsonObject | str | list[str]) -> JsonObject:
     """Build the operation that sets a value. Add also replaces what is there."""
     return {"op": "add", "path": path, "value": value}
 

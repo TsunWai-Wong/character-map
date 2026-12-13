@@ -18,7 +18,10 @@ export type Relation = { source: string; target: string; label?: string }
 export type GraphState = {
   characters: Record<string, Character>
   relations: Record<string, Relation>
+  groups: Record<string, Omit<Group, "id">>
 }
+
+type GraphItem = Character | Relation | Omit<Group, "id">
 
 export type CharacterNodeType = Node<Character, "character">
 
@@ -41,8 +44,8 @@ export type Edit = {
   at: number
   changes: {
     id: string
-    before?: Character | Relation
-    after?: Character | Relation
+    before?: GraphItem
+    after?: GraphItem
   }[]
 }
 
@@ -65,9 +68,13 @@ export type Step = {
   done: string
 }
 
-// An entry in the chat. Each run has one work log, above the agent's reply.
+// Something the agent wants to remove from the board, if the user agrees.
+export type Removal = { kind: "character" | "group"; name: string }
+
+// An entry in the chat. Each run has one work log, above the agent's reply. A
+// warning comes from the app.
 export type ChatMessage =
-  | { id: string; role: "user" | "agent"; text: string }
+  | { id: string; role: "user" | "agent" | "warning"; text: string }
   | { id: string; role: "work"; steps: Step[] }
 
 // The `context_usage` event after each model call: that call's total tokens

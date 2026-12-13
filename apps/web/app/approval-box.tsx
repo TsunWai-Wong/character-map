@@ -2,18 +2,28 @@ import { Trash2 } from "lucide-react"
 
 import { Button } from "@workspace/ui/components/button"
 
-// Asks the user before the agent removes characters from the board.
+import type { Removal } from "./types"
+
+// What happens to the rest of the board.
+const NOTES = {
+  character: "Relations of a character go too.",
+  group: "Characters of a group stay on the board.",
+}
+
+// Asks the user before the agent removes characters or groups from the board.
 function ApprovalBox({
-  names,
+  removals,
   onAnswer,
 }: {
-  names: string[]
+  removals: Removal[]
   onAnswer: (approved: boolean) => void
 }) {
+  const kinds = [...new Set(removals.map(({ kind }) => kind))]
+  const noun = kinds.length === 1 ? kinds[0] : "item"
   const title =
-    names.length === 1
-      ? "Remove this character?"
-      : `Remove these ${names.length} characters?`
+    removals.length === 1
+      ? `Remove this ${noun}?`
+      : `Remove these ${removals.length} ${noun}s?`
 
   return (
     <div
@@ -28,12 +38,12 @@ function ApprovalBox({
         <div>
           <p className="text-sm font-semibold text-am-label">{title}</p>
           <p className="text-xs text-am-secondary-label">
-            This also removes their relations.
+            {kinds.map((kind) => NOTES[kind]).join(" ")}
           </p>
         </div>
       </div>
       <div className="flex max-h-24 flex-wrap gap-1.5 overflow-y-auto rounded-xl bg-am-fill p-2.5">
-        {names.map((name, index) => (
+        {removals.map(({ name }, index) => (
           <code
             key={index}
             className="rounded-md bg-destructive/10 px-1.5 py-0.5 font-mono text-xs text-destructive"

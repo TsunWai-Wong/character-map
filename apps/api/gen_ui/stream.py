@@ -38,10 +38,17 @@ from .blocks import (
     GraphBlock,
     MessageBlock,
     RemoveCharacter,
+    RemoveGroup,
     read_blocks,
     read_text,
 )
-from .graph import BlockSkipped, GraphState, apply_block, get_character_id
+from .graph import (
+    BlockSkipped,
+    GraphState,
+    apply_block,
+    get_character_id,
+    get_group_id,
+)
 
 
 class UiStream:
@@ -218,19 +225,21 @@ class UiStream:
         """Hold a removal the user must approve, and every block after it.
 
         Args:
-            block: The block. A removal of a character is checked like a tool call.
+            block: The block. A removal of a character or a group is checked like
+                a tool call.
 
         Returns:
             Whether the block is on hold.
 
         Raises:
-            BlockSkipped: The character is unknown, or the removal was denied.
+            BlockSkipped: The item is unknown, or the removal was denied.
         """
-        if not isinstance(block, RemoveCharacter):
+        if not isinstance(block, RemoveCharacter | RemoveGroup):
             if self._is_holding:
                 self._run.append_event("answer", "block_held", block=block.model_dump())
             return self._is_holding
-        block.id = get_character_id(self._graph, block.id)
+        get_id = get_group_id if isinstance(block, RemoveGroup) else get_character_id
+        block.id = get_id(self._graph, block.id)
         call = ToolCall(id=block.id, name=block.type, arguments={"id": block.id})
         decision = self._agent.middleware.consult_seam("before_tool", self._run, call)
         if isinstance(decision, Deny):

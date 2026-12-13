@@ -64,14 +64,14 @@ function Board({ historyRef }: { historyRef: RefObject<BoardHistory> }) {
   const [hoveredEdge, setHoveredEdge] = useState<Edge | null>(null)
   // When an edge over the limit was last refused, or 0 once that is read.
   const [refusedAt, setRefusedAt] = useState(0)
-  const { groups, draft, setDraft, setHoveredId } = use(GroupsContext)
+  const { groups, saved, draft, setDraft, setHoveredId } = use(GroupsContext)
   const { screenToFlowPosition } = useReactFlow()
   const connecting = useConnection((connection) => connection.inProgress)
 
-  // Every edit, by the user or the agent, ends up in these two lists.
+  // Every edit, by the user or the agent, ends up in these three lists.
   useEffect(
-    () => recordEdit(historyRef.current, readGraph(nodes, edges)),
-    [historyRef, nodes, edges]
+    () => recordEdit(historyRef.current, readGraph(nodes, edges, saved)),
+    [historyRef, nodes, edges, saved]
   )
 
   // Two characters have at most one edge each way. Says so if this is another.
