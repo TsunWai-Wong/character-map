@@ -7,12 +7,12 @@ import type { Tool } from "./types"
 const TOOLS = [
   {
     id: "node",
-    label: "Character: click the canvas to add one",
+    label: "Add character",
     icon: UserRound,
   },
   {
     id: "edge",
-    label: "Edge: click two characters to connect them",
+    label: "Add edge",
     icon: Spline,
   },
 ] as const
