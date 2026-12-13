@@ -1,7 +1,7 @@
 import type { Node } from "@xyflow/react"
 import type { LucideIcon } from "lucide-react"
 
-export type Tool = "node" | "edge"
+export type Tool = "node" | "edge" | "group"
 
 export type RoleIconGroup = {
   label: string
@@ -21,6 +21,18 @@ export type GraphState = {
 }
 
 export type CharacterNodeType = Node<Character, "character">
+
+export type GroupColor =
+  "blue" | "green" | "purple" | "gold" | "pink" | "teal" | "red" | "brown"
+
+// Characters that belong together. The members are character ids, and a
+// character can be in several groups.
+export type Group = {
+  id: string
+  name: string
+  color: GroupColor
+  members: string[]
+}
 
 // One edit of the board. An item it added has no `before`, and one it removed
 // has no `after`. The server's copy is in apps/api/gen_ui/graph.py.

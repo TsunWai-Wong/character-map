@@ -28,7 +28,7 @@ function ArrangeBar() {
   }
 
   return (
-    <div className="absolute top-[170px] left-3 rounded-xl border bg-background p-1 shadow-sm">
+    <div className="absolute top-[210px] left-3 rounded-xl border bg-background p-1 shadow-sm">
       <Button
         variant="ghost"
         size="icon-lg"

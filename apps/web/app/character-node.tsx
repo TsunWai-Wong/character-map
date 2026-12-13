@@ -5,6 +5,7 @@ import { Handle, Position, useReactFlow, type NodeProps } from "@xyflow/react"
 import { cn } from "@workspace/ui/lib/utils"
 
 import { GlideContext } from "./glide"
+import { GROUP_COLORS, GroupsContext } from "./groups"
 import { HoveredEdgeContext } from "./hovered-edge-context"
 import { PhotoUrlPicker } from "./photo-url-picker"
 import { RoleIconPicker } from "./role-icon-picker"
@@ -24,6 +25,8 @@ function CharacterNode({
   const linked = hoveredEdge?.source === id || hoveredEdge?.target === id
   const { glide } = use(GlideContext)
   const from = glide?.cards.get(id)
+  const { groups, draft } = use(GroupsContext)
+  const ownGroups = groups.filter((group) => group.members.includes(id))
 
   return (
     <div
@@ -38,7 +41,9 @@ function CharacterNode({
         "flex h-32 w-72 animate-in gap-3 rounded-xl border border-black/10 bg-background p-2 shadow-sm transition-[border-color,box-shadow] animation-duration-300 fade-in motion-reduce:animate-none",
         selected && "ring-2 ring-am-blue",
         // Linked by the hovered edge: blue border and a soft halo.
-        linked && "border-am-blue ring-6 ring-am-blue/15"
+        linked && "border-am-blue ring-6 ring-am-blue/15",
+        // While a group is open, a click anywhere on the card only picks it.
+        draft && "*:pointer-events-none"
       )}
     >
       <div className="group/photo relative size-28 shrink-0 overflow-hidden rounded-lg bg-am-fill">
@@ -99,6 +104,17 @@ function CharacterNode({
           }}
           className="nodrag -mx-1.5 field-sizing-content max-h-13 min-w-0 flex-1 resize-none overflow-hidden rounded-md px-1.5 py-1.5 text-sm leading-5 font-semibold text-am-label outline-none placeholder:text-am-secondary-label hover:bg-black/[0.045] focus:bg-transparent focus:ring-3 focus:ring-ring/50"
         />
+        {/* One dot for each group, also where outlines overlap. */}
+        <div className="absolute right-1 bottom-1 flex gap-1">
+          {ownGroups.map((group) => (
+            <span
+              key={group.id}
+              title={group.name}
+              className="size-2.5 rounded-full"
+              style={{ backgroundColor: GROUP_COLORS[group.color] }}
+            />
+          ))}
+        </div>
       </div>
       {/* Connection dots, shown on the selected card (see board.css). All are
           sources, so a link always points from the card it was dragged from. */}

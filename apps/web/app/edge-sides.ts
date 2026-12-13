@@ -130,4 +130,4 @@ function turn(a: Vector, b: Vector, c: Vector) {
   return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
 }
 
-export { chooseSides, edgeCost, outlineEdge }
+export { chooseSides, edgeCost, outlineEdge, turn }

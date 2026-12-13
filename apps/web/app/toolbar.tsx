@@ -1,4 +1,4 @@
-import { Spline, UserRound } from "lucide-react"
+import { Spline, UserRound, UsersRoundCollaboration } from "lucide-react"
 
 import { Button } from "@workspace/ui/components/button"
 
@@ -14,6 +14,11 @@ const TOOLS = [
     id: "edge",
     label: "Add edge",
     icon: Spline,
+  },
+  {
+    id: "group",
+    label: "Group characters",
+    icon: UsersRoundCollaboration,
   },
 ] as const
 

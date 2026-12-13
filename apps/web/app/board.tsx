@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState, type RefObject } from "react"
+import { use, useEffect, useState, type RefObject } from "react"
 import {
   addEdge,
   ConnectionMode,
@@ -23,13 +23,22 @@ import { recordEdit } from "./board-history"
 import { CharacterNode } from "./character-node"
 import { DotGrid } from "./dot-grid"
 import { isTaken, readGraph } from "./graph-state"
+import { GroupBox } from "./group-box"
+import { GroupOutlines } from "./group-outlines"
+import { GroupsContext, newGroup, toggleMember } from "./groups"
 import { HoveredEdgeContext } from "./hovered-edge-context"
 import { GRIP_RADIUS } from "./edge-grip"
 import { chooseSides } from "./edge-sides"
 import { LabeledEdge } from "./labeled-edge"
 import { MessageBar } from "./message-bar"
 import { Toolbar } from "./toolbar"
-import type { BoardHistory, CharacterNodeType, Relation, Tool } from "./types"
+import type {
+  BoardHistory,
+  CharacterNodeType,
+  Group,
+  Relation,
+  Tool,
+} from "./types"
 import { ZoomBar } from "./zoom-bar"
 
 const NODE_TYPES = { character: CharacterNode }
@@ -43,6 +52,7 @@ function Board({ historyRef }: { historyRef: RefObject<BoardHistory> }) {
   const [hoveredEdge, setHoveredEdge] = useState<Edge | null>(null)
   // When an edge over the limit was last refused, or 0 once that is read.
   const [refusedAt, setRefusedAt] = useState(0)
+  const { groups, draft, setDraft } = use(GroupsContext)
   const { screenToFlowPosition } = useReactFlow()
   const connecting = useConnection((connection) => connection.inProgress)
 
@@ -69,9 +79,20 @@ function Board({ historyRef }: { historyRef: RefObject<BoardHistory> }) {
   function resetTool() {
     setTool(null)
     setEdgeSource(null)
+    setDraft(null)
+  }
+
+  // While a group is open, clicks on cards pick its members instead of
+  // selecting them.
+  function openGroup(group: Group) {
+    setTool("group")
+    setDraft(group)
+    setNodes((current) => current.map((node) => ({ ...node, selected: false })))
   }
 
   function handlePaneClick(event: React.MouseEvent) {
+    // A click beside a card must not lose the open group.
+    if (draft) return
     if (tool === "node") {
       const position = screenToFlowPosition({
         x: event.clientX,
@@ -92,6 +113,7 @@ function Board({ historyRef }: { historyRef: RefObject<BoardHistory> }) {
 
   // Edge tool: click the source node, then the target node.
   const handleNodeClick: NodeMouseHandler<CharacterNodeType> = (_, node) => {
+    if (draft) return setDraft(toggleMember(draft, node.id))
     if (tool !== "edge") return
     if (!edgeSource) return setEdgeSource(node.id)
     if (edgeSource === node.id) return
@@ -138,6 +160,7 @@ function Board({ historyRef }: { historyRef: RefObject<BoardHistory> }) {
           connection.source !== connection.target
         }
         connectionMode={ConnectionMode.Loose}
+        elementsSelectable={!draft}
         nodeOrigin={[0.5, 0.5]}
         defaultEdgeOptions={{ type: "labeled" }}
         panOnScroll
@@ -145,15 +168,19 @@ function Board({ historyRef }: { historyRef: RefObject<BoardHistory> }) {
         maxZoom={4}
       >
         <DotGrid />
+        <GroupOutlines nodes={nodes} onOpen={openGroup} />
       </ReactFlow>
       <Toolbar
         tool={tool}
         onSelect={(next) => {
-          setTool(tool === next ? null : next)
-          setEdgeSource(null)
+          resetTool()
+          if (next === tool) return
+          if (next === "group") openGroup(newGroup(groups, nodes))
+          else setTool(next)
         }}
       />
       <ArrangeBar />
+      {draft && <GroupBox draft={draft} nodes={nodes} onClose={resetTool} />}
       <ZoomBar />
       {refusedAt > 0 && (
         <MessageBar
