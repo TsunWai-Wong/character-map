@@ -3,9 +3,10 @@ import { Minus, Plus } from "lucide-react"
 
 import { Button } from "@workspace/ui/components/button"
 
-// Keep fitted content clear of the floating title, toolbar, zoom bar and agent panel.
+// Keep fitted cards, and the outlines around them, clear of the floating title,
+// toolbar, zoom bar and agent panel.
 const FIT_VIEW_OPTIONS: FitViewOptions = {
-  padding: { top: "96px", right: "440px", bottom: "88px", left: "96px" },
+  padding: { top: "120px", right: "464px", bottom: "112px", left: "120px" },
   maxZoom: 1,
 }
 

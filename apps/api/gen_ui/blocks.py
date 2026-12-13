@@ -7,6 +7,8 @@ from pydantic_core import from_json
 
 from agent.models import JsonObject
 
+GroupColor = Literal["blue", "green", "purple", "gold", "pink", "teal", "red", "brown"]
+
 
 def _write_type_as_enum(schema: JsonObject) -> None:
     """Swap the const of a block's type for an enum, because Gemini ignores const."""
@@ -82,6 +84,33 @@ class RemoveRelation(Block):
     id: str
 
 
+class AddGroup(Block):
+    """Group characters that are in the graph. One can be in several groups."""
+
+    type: Literal["add_group"]
+    name: str
+    members: list[str]
+    color: GroupColor | None = None
+
+
+class UpdateGroup(Block):
+    """Change the name, the color or some members of the group with this id."""
+
+    type: Literal["update_group"]
+    id: str
+    name: str | None = None
+    color: GroupColor | None = None
+    add_members: list[str] = []
+    remove_members: list[str] = []
+
+
+class RemoveGroup(Block):
+    """Ask the user to remove the group with this id. Its characters stay."""
+
+    type: Literal["remove_group"]
+    id: str
+
+
 GraphBlock = (
     AddCharacter
     | AddRelation
@@ -89,6 +118,9 @@ GraphBlock = (
     | UpdateRelation
     | RemoveCharacter
     | RemoveRelation
+    | AddGroup
+    | UpdateGroup
+    | RemoveGroup
 )
 
 

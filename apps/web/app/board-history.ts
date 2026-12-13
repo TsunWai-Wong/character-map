@@ -5,8 +5,8 @@ const SAME_EDIT_MS = 1000
 
 // Adds what changed on the board since the last call to the history.
 function recordEdit(history: BoardHistory, graph: GraphState) {
-  const before = { ...history.graph.characters, ...history.graph.relations }
-  const after = { ...graph.characters, ...graph.relations }
+  const before = listItems(history.graph)
+  const after = listItems(graph)
   history.graph = graph
 
   const changes = Object.keys({ ...before, ...after })
@@ -34,6 +34,10 @@ function recordEdit(history: BoardHistory, graph: GraphState) {
       before: last.changes[0]?.before,
     }))
   } else edits.push({ by, at, changes })
+}
+
+function listItems({ characters, relations, groups }: GraphState) {
+  return { ...characters, ...relations, ...groups }
 }
 
 export { recordEdit }

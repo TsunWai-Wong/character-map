@@ -4,11 +4,14 @@ import pytest
 
 from gen_ui.blocks import (
     AddCharacter,
+    AddGroup,
     AddRelation,
     GraphBlock,
     RemoveCharacter,
+    RemoveGroup,
     RemoveRelation,
     UpdateCharacter,
+    UpdateGroup,
     UpdateRelation,
 )
 from gen_ui.graph import (
@@ -17,6 +20,7 @@ from gen_ui.graph import (
     Character,
     Edit,
     GraphState,
+    Group,
     Relation,
     apply_block,
     describe_edits,
@@ -134,6 +138,101 @@ def test_remove_relation_keeps_characters(graph: GraphState) -> None:
     assert len(graph.characters) == 3
 
 
+@pytest.fixture
+def grouped(graph: GraphState) -> GraphState:
+    """Add two groups that share Walter. Hank is alone in a third."""
+    graph.groups = {
+        "cooks-1": Group(name="Cooks", color="blue", members=["walter-1", "jesse-1"]),
+        "family-1": Group(name="Family", color="green", members=["walter-1"]),
+        "dea-1": Group(name="DEA", color="gold", members=["hank-1"]),
+    }
+    return graph
+
+
+def test_add_group_finds_members_and_a_free_color(grouped: GraphState) -> None:
+    """Names and ids find the members, each counts once, and no color is reused."""
+    members = ["Walter White", "hank-1", "walter-white"]
+    block = AddGroup(type="add_group", name="Los Pollos", members=members)
+
+    [change] = apply_block(grouped, block)
+
+    group_id = change["path"].removeprefix("/groups/")
+    assert group_id.startswith("los-pollos-")
+    assert change["value"] == {
+        "name": "Los Pollos",
+        "color": "purple",
+        "members": ["walter-1", "hank-1"],
+    }
+    assert grouped.groups[group_id].members == ["walter-1", "hank-1"]
+
+
+def test_update_group_changes_only_what_is_given(grouped: GraphState) -> None:
+    """A group is found by name, and the members not named stay."""
+    recolor = UpdateGroup(type="update_group", id="Cooks", color="red")
+    regroup = UpdateGroup(
+        type="update_group",
+        id="cooks-1",
+        add_members=["Hank", "Walter White"],
+        remove_members=["Jesse"],
+    )
+
+    assert apply_block(grouped, recolor) == [
+        {"op": "add", "path": "/groups/cooks-1/color", "value": "red"}
+    ]
+    assert apply_block(grouped, regroup) == [
+        {
+            "op": "add",
+            "path": "/groups/cooks-1/members",
+            "value": ["walter-1", "hank-1"],
+        }
+    ]
+    assert grouped.groups["cooks-1"] == Group(
+        name="Cooks", color="red", members=["walter-1", "hank-1"]
+    )
+
+
+def test_remove_group_keeps_its_characters(grouped: GraphState) -> None:
+    """Only the group goes."""
+    block = RemoveGroup(type="remove_group", id="dea")
+
+    assert apply_block(grouped, block) == [{"op": "remove", "path": "/groups/dea-1"}]
+    assert "hank-1" in grouped.characters
+
+
+def test_removed_character_leaves_its_groups(grouped: GraphState) -> None:
+    """The others stay grouped, and a group left empty goes too."""
+    walter = RemoveCharacter(type="remove_character", id="walter-1")
+
+    assert apply_block(grouped, walter)[:2] == [
+        {"op": "add", "path": "/groups/cooks-1/members", "value": ["jesse-1"]},
+        {"op": "remove", "path": "/groups/family-1"},
+    ]
+    assert list(grouped.groups) == ["cooks-1", "dea-1"]
+
+
+@pytest.mark.parametrize(
+    ("block", "reason"),
+    [
+        (AddGroup(type="add_group", name="cooks", members=["Hank"]), "update_group"),
+        (AddGroup(type="add_group", name="Cartel", members=["Gus"]), "'Gus'"),
+        (AddGroup(type="add_group", name="Cartel", members=[]), "remove_group"),
+        (
+            UpdateGroup(type="update_group", id="DEA", remove_members=["Hank"]),
+            "remove_group",
+        ),
+    ],
+)
+def test_wrong_group_is_skipped(
+    grouped: GraphState, block: GraphBlock, reason: str
+) -> None:
+    """A second group with a name, an unknown member, and no members at all."""
+    before = grouped.model_copy(deep=True)
+
+    with pytest.raises(BlockSkipped, match=reason):
+        apply_block(grouped, block)
+    assert grouped == before
+
+
 def test_graph_prints_its_ids(graph: GraphState) -> None:
     """The model gets the ids to edit by, and who has no photo, but no URL."""
     assert str(graph).splitlines() == [
@@ -144,7 +243,14 @@ def test_graph_prints_its_ids(graph: GraphState) -> None:
         "Relations in the graph:",
         "- partner-1: Walter White -- partner --> Jesse",
         "- chases-1: Hank -- chases --> Walter White",
+        "Groups in the graph:",
+        "none",
     ]
+
+
+def test_graph_prints_its_groups(grouped: GraphState) -> None:
+    """The model reads each group's id, color and members."""
+    assert "- cooks-1: Cooks (blue): Walter White, Jesse" in str(grouped)
 
 
 @pytest.mark.parametrize(
@@ -157,6 +263,8 @@ def test_graph_prints_its_ids(graph: GraphState) -> None:
         UpdateRelation(type="update_relation", id="gus", label="x"),
         RemoveCharacter(type="remove_character", id="gus"),
         RemoveRelation(type="remove_relation", id="gus"),
+        UpdateGroup(type="update_group", id="gus", name="Gus"),
+        RemoveGroup(type="remove_group", id="gus"),
     ],
 )
 def test_unknown_item_is_skipped(graph: GraphState, block: GraphBlock) -> None:
@@ -209,4 +317,24 @@ def test_describe_edits_keeps_relations_of_removed(graph: GraphState) -> None:
 
     assert describe_edits([Edit(by="user", changes=changes)], graph) == [
         "The user removed Hank (no role); removed Hank -- chases --> Walter White"
+    ]
+
+
+def test_describe_edits_names_groups() -> None:
+    """A group reads as a group, also with a member that is gone."""
+    cooks = {"name": "Cooks", "color": "blue", "members": ["w", "j"]}
+    removal = [
+        {"id": "j", "before": {"name": "Jesse"}},
+        {"id": "g", "before": cooks, "after": cooks | {"members": ["w"]}},
+    ]
+    edits = [
+        Edit.model_validate({"by": "user", "changes": [{"id": "g", "after": cooks}]}),
+        Edit.model_validate({"by": "user", "changes": removal}),
+    ]
+
+    graph = GraphState(characters={"w": Character(name="Walter")})
+    assert describe_edits(edits, graph) == [
+        "The user added Cooks (blue): Walter, Jesse",
+        "The user removed Jesse (no role); "
+        "changed Cooks (blue): Walter, Jesse to Cooks (blue): Walter",
     ]

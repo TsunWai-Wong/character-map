@@ -404,7 +404,9 @@ def _ask_to_remove_hank(
 def test_approved_removal_needs_no_model_call(monkeypatch: pytest.MonkeyPatch) -> None:
     """A yes removes the character and its relations."""
     client, prompts, interrupt = _ask_to_remove_hank(monkeypatch)
-    assert interrupt["metadata"] == {"names": ["Hank"]}
+    assert interrupt["metadata"] == {
+        "removals": [{"kind": "character", "name": "Hank"}]
+    }
     answer = {"interruptId": interrupt["id"], "status": "resolved", "payload": True}
 
     events = _stream_run(client, state=HANK_AND_WALTER, resume=[answer])
@@ -444,6 +446,38 @@ def test_denied_removal_changes_nothing(
     assert "'id': 'h1'}: A human declined this." in prompts[1][-2]
 
 
+def test_one_question_covers_characters_and_groups(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Removing a group waits for the user like removing a character."""
+    removals = [
+        {"type": "remove_character", "id": "Hank"},
+        {"type": "remove_group", "id": "Cooks"},
+    ]
+    client = _serve_answers(
+        monkeypatch, [ChatResponse(text=write_answer("Remove both?", *removals))]
+    )
+    cooks = {"name": "Cooks", "color": "blue", "members": ["w1"]}
+    state = {**HANK_AND_WALTER, "groups": {"g1": cooks}}
+
+    asked = _stream_run(client, state=state)
+    [interrupt] = asked[-1]["outcome"]["interrupts"]
+    answer = {"interruptId": interrupt["id"], "status": "resolved", "payload": True}
+    events = _stream_run(client, state=state, resume=[answer])
+
+    assert interrupt["metadata"]["removals"] == [
+        {"kind": "character", "name": "Hank"},
+        {"kind": "group", "name": "Cooks"},
+    ]
+    paths = [
+        change["path"]
+        for event in events
+        if event["type"] == "STATE_DELTA"
+        for change in event["delta"]
+    ]
+    assert paths == ["/relations/r1", "/characters/h1", "/groups/g1"]
+
+
 @pytest.mark.parametrize(
     ("answer", "changes"),
     [
@@ -477,7 +511,9 @@ def test_blocks_after_a_removal_wait_for_the_answer(
     events = _stream_run(client, state=state, resume=resume)
 
     assert "STATE_DELTA" not in [event["type"] for event in asked]
-    assert interrupt["metadata"] == {"names": ["Hank"]}
+    assert interrupt["metadata"] == {
+        "removals": [{"kind": "character", "name": "Hank"}]
+    }
     sent = [
         change
         for event in events

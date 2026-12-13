@@ -1,20 +1,19 @@
 import { useLayoutEffect, useRef } from "react"
-import { Sparkles } from "lucide-react"
+import { CircleAlert, Sparkles } from "lucide-react"
 
 import { ApprovalBox } from "./approval-box"
-import type { ChatMessage } from "./types"
+import type { ChatMessage, Removal } from "./types"
 import { WorkLog } from "./work-log"
 
 // The conversation. It follows the newest text unless the user scrolled up.
-// After a run, a box below may ask about the characters the agent wants to
-// remove.
+// After a run, a box below may ask about what the agent wants to remove.
 function ChatMessages({
   messages,
   toRemove,
   onAnswerRemoval,
 }: {
   messages: ChatMessage[]
-  toRemove: string[]
+  toRemove: Removal[]
   onAnswerRemoval: (approved: boolean) => void
 }) {
   const endRef = useRef<HTMLDivElement>(null)
@@ -53,6 +52,19 @@ function ChatMessages({
             )
           if (message.role === "work")
             return <WorkLog key={message.id} steps={message.steps} />
+          if (message.role === "warning")
+            return (
+              <p
+                key={message.id}
+                className="flex gap-2 rounded-xl bg-am-fill p-3 text-xs leading-5 text-am-label"
+              >
+                <CircleAlert
+                  className="mt-0.5 size-4 shrink-0 text-am-red"
+                  aria-hidden
+                />
+                {message.text}
+              </p>
+            )
           return (
             <div key={message.id} className="flex gap-3">
               <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-am-fill">
@@ -67,7 +79,7 @@ function ChatMessages({
         <div ref={endRef} />
       </div>
       {toRemove.length > 0 && (
-        <ApprovalBox names={toRemove} onAnswer={onAnswerRemoval} />
+        <ApprovalBox removals={toRemove} onAnswer={onAnswerRemoval} />
       )}
     </>
   )

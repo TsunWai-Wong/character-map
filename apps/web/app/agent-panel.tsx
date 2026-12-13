@@ -1,6 +1,13 @@
 "use client"
 
-import { use, useState, useTransition, type RefObject } from "react"
+import {
+  use,
+  useEffect,
+  useRef,
+  useState,
+  useTransition,
+  type RefObject,
+} from "react"
 import { flushSync } from "react-dom"
 import { HttpAgent, type ResumeEntry } from "@ag-ui/client"
 import { useReactFlow } from "@xyflow/react"
@@ -10,19 +17,19 @@ import { Button } from "@workspace/ui/components/button"
 import { cn } from "@workspace/ui/lib/utils"
 
 import { AgentComposer, FADE_IN, FADE_OUT } from "./agent-composer"
-import { arrange } from "./arrange"
 import { ChatMessages } from "./chat-messages"
-import { GLIDE_MS, GlideContext, startGlide } from "./glide"
-import { applyEdit, placeBelow, readGraph, readSelection } from "./graph-state"
+import { applyEdit, placeBelow, readSelection } from "./graph-state"
+import { GroupsContext } from "./groups"
 import type {
   BoardHistory,
   CharacterNodeType,
   ChatMessage,
   ContextUsage,
   GraphState,
+  Removal,
   Step,
 } from "./types"
-import { FIT_VIEW_OPTIONS } from "./zoom-bar"
+import { useArrangeBoard } from "./use-arrange-board"
 
 // POST /agent in apps/api/src/server.py.
 const AGENT_URL = `${process.env.NEXT_PUBLIC_AGENT_API_URL}/agent`
@@ -41,7 +48,13 @@ function AgentPanel({
   // One agent per chat. Its thread id is the chat's session on the server.
   const [agent] = useState(() => new HttpAgent({ url: AGENT_URL }))
   const flow = useReactFlow<CharacterNodeType>()
-  const { setGlide } = use(GlideContext)
+  const arrangeBoard = useArrangeBoard()
+  const { groups, setSaved } = use(GroupsContext)
+  // The user can change groups during a run, so its end needs the latest.
+  const groupsRef = useRef(groups)
+  useEffect(() => {
+    groupsRef.current = groups
+  }, [groups])
   // The model names the chat during its first run.
   const [title, setTitle] = useState("New chat")
   const [messages, setMessages] = useState<ChatMessage[]>([])
@@ -49,12 +62,12 @@ function AgentPanel({
   const [minimized, setMinimized] = useState(false)
   // How full the model's context was at its latest call, from 0 to 1.
   const [contextUsed, setContextUsed] = useState(0)
-  // The characters the agent wants to remove, while it waits for a yes or no.
-  const [toRemove, setToRemove] = useState<string[]>([])
+  // What the agent wants to remove, while it waits for a yes or no.
+  const [toRemove, setToRemove] = useState<Removal[]>([])
   const [isPending, startTransition] = useTransition()
 
   function add(
-    role: "user" | "agent",
+    role: "user" | "agent" | "warning",
     text: string,
     id: string = crypto.randomUUID()
   ) {
@@ -73,27 +86,13 @@ function AgentPanel({
   }
 
   function answerRemoval(approved: boolean) {
-    const names = toRemove.join(", ")
+    const names = toRemove.map(({ name }) => name).join(", ")
     run(
       { status: "resolved", payload: approved },
       approved
         ? startStep("board", `Removing ${names}`, `Removed ${names}`)
         : startStep("board", `Keeping ${names}`, `Kept ${names}`)
     )
-  }
-
-  // Arranges the board after the agent added or removed something on it.
-  function arrangeBoard(fromCurrent: boolean) {
-    const nodes = flow.getNodes()
-    const edges = flow.getEdges()
-    const arranged = arrange(nodes, edges, fromCurrent)
-    // Draw now, so fitView finds the new places of cards just added.
-    flushSync(() => {
-      flow.setNodes(arranged.nodes)
-      flow.setEdges(arranged.edges)
-    })
-    flow.fitView({ ...FIT_VIEW_OPTIONS, duration: GLIDE_MS })
-    startGlide(nodes, edges, setGlide)
   }
 
   // Runs the agent and logs its work in the chat, starting with `firstStep`.
@@ -105,13 +104,14 @@ function AgentPanel({
       ...answer,
     }))
     setToRemove([])
-    agent.setState(readGraph(flow.getNodes(), flow.getEdges()))
     const history = historyRef.current
+    agent.setState(history.graph)
     const edits = history.edits
     history.edits = []
     let wereEditsRead = false
     const hadCards = flow.getNodes().length > 0
     let needsArranging = false
+    const madeGroups: string[] = []
     const nextPosition = placeBelow(flow.getNodes())
     const workId = crypto.randomUUID()
     setMessages((current) => [
@@ -162,13 +162,23 @@ function AgentPanel({
               // Draw now, so the next change finds the cards this one adds.
               history.by = "agent"
               flushSync(() =>
-                applyEdit(flow, state as GraphState, event.delta, nextPosition)
+                applyEdit(
+                  flow,
+                  setSaved,
+                  history.graph,
+                  state as GraphState,
+                  event.delta,
+                  nextPosition
+                )
               )
               history.by = "user"
-              // A longer path is one field, such as a name or a role.
-              needsArranging ||= event.delta.some(
-                ({ path }) => path.split("/").length === 3
-              )
+              for (const change of event.delta) {
+                const [, kind, , field] = change.path.split("/")
+                // Other fields, such as a name or a role, move nothing.
+                needsArranging ||= !field || field === "members"
+                if (kind === "groups" && !field && change.op === "add")
+                  madeGroups.push(change.value.name)
+              }
             },
             onCustomEvent: ({ event }) => {
               if (event.name === "chat_title") setTitle(event.value as string)
@@ -195,7 +205,12 @@ function AgentPanel({
         // The request or its stream failed. A RUN_ERROR comes as an event.
         add("agent", FAILED)
       }
-      if (needsArranging) arrangeBoard(hadCards)
+      if (needsArranging) arrangeBoard(groupsRef.current, hadCards)
+      if (madeGroups.length)
+        add(
+          "warning",
+          `The agent made ${madeGroups.length === 1 ? "a group" : `${madeGroups.length} groups`}: ${madeGroups.join(", ")}. Check the members, they may be wrong.`
+        )
       // The run failed early, or only removed or kept characters, so the model
       // has not seen these. The next message sends them again.
       if (!wereEditsRead) history.edits.unshift(...edits)
@@ -206,7 +221,7 @@ function AgentPanel({
       )
       // After a failed run, the last question is still open.
       const [question] = agent.pendingInterrupts
-      setToRemove(question?.metadata?.names ?? [])
+      setToRemove(question?.metadata?.removals ?? [])
       if (question) setMinimized(false)
     })
   }
