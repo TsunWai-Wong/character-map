@@ -59,6 +59,13 @@ function Board({ historyRef }: { historyRef: RefObject<BoardHistory> }) {
     return !taken
   }
 
+  // Adds an edge on the card sides that suit it best, whichever were dragged.
+  function connect({ source, target }: Relation) {
+    const edge = { id: crypto.randomUUID(), source, target }
+    if (checkLimit(edge))
+      setEdges((current) => addEdge(chooseSides(edge, current, nodes), current))
+  }
+
   function resetTool() {
     setTool(null)
     setEdgeSource(null)
@@ -89,10 +96,7 @@ function Board({ historyRef }: { historyRef: RefObject<BoardHistory> }) {
     if (!edgeSource) return setEdgeSource(node.id)
     if (edgeSource === node.id) return
 
-    const id = crypto.randomUUID()
-    const edge = { id, source: edgeSource, target: node.id }
-    if (checkLimit(edge))
-      setEdges((current) => addEdge(chooseSides(edge, current, nodes), current))
+    connect({ source: edgeSource, target: node.id })
     resetTool()
   }
 
@@ -113,10 +117,7 @@ function Board({ historyRef }: { historyRef: RefObject<BoardHistory> }) {
         onNodeClick={handleNodeClick}
         onEdgeMouseEnter={(_, edge) => setHoveredEdge(edge)}
         onEdgeMouseLeave={() => setHoveredEdge(null)}
-        onConnect={(connection) => {
-          if (checkLimit(connection))
-            setEdges((current) => addEdge(connection, current))
-        }}
+        onConnect={connect}
         // Drag either end of an edge onto any side of a card to move it.
         onReconnect={(oldEdge, connection) => {
           if (checkLimit({ ...connection, id: oldEdge.id }))
