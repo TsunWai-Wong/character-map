@@ -7,12 +7,12 @@ import type { Tool } from "./types"
 const TOOLS = [
   {
     id: "node",
-    label: "Character: click the canvas to add one",
+    label: "Add character",
     icon: UserRound,
   },
   {
     id: "edge",
-    label: "Edge: click two characters to connect them",
+    label: "Add edge",
     icon: Spline,
   },
 ] as const
@@ -31,8 +31,8 @@ function Toolbar({
           key={id}
           variant="ghost"
           size="icon-lg"
-          title={label}
-          aria-label={label}
+          tooltip={label}
+          tooltipSide="right"
           aria-pressed={tool === id}
           onClick={() => onSelect(id)}
           className="text-am-label aria-pressed:bg-black/[0.055] aria-pressed:text-am-red"

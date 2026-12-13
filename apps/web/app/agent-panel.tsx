@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useTransition, type RefObject } from "react"
+import { use, useState, useTransition, type RefObject } from "react"
 import { flushSync } from "react-dom"
 import { HttpAgent, type ResumeEntry } from "@ag-ui/client"
 import { useReactFlow } from "@xyflow/react"
@@ -10,7 +10,9 @@ import { Button } from "@workspace/ui/components/button"
 import { cn } from "@workspace/ui/lib/utils"
 
 import { AgentComposer, FADE_IN, FADE_OUT } from "./agent-composer"
+import { arrange } from "./arrange"
 import { ChatMessages } from "./chat-messages"
+import { GLIDE_MS, GlideContext, startGlide } from "./glide"
 import { applyEdit, placeBelow, readGraph, readSelection } from "./graph-state"
 import type {
   BoardHistory,
@@ -20,6 +22,7 @@ import type {
   GraphState,
   Step,
 } from "./types"
+import { FIT_VIEW_OPTIONS } from "./zoom-bar"
 
 // POST /agent in apps/api/src/server.py.
 const AGENT_URL = `${process.env.NEXT_PUBLIC_AGENT_API_URL}/agent`
@@ -38,6 +41,7 @@ function AgentPanel({
   // One agent per chat. Its thread id is the chat's session on the server.
   const [agent] = useState(() => new HttpAgent({ url: AGENT_URL }))
   const flow = useReactFlow<CharacterNodeType>()
+  const { setGlide } = use(GlideContext)
   // The model names the chat during its first run.
   const [title, setTitle] = useState("New chat")
   const [messages, setMessages] = useState<ChatMessage[]>([])
@@ -78,6 +82,20 @@ function AgentPanel({
     )
   }
 
+  // Arranges the board after the agent added or removed something on it.
+  function arrangeBoard(fromCurrent: boolean) {
+    const nodes = flow.getNodes()
+    const edges = flow.getEdges()
+    const arranged = arrange(nodes, edges, fromCurrent)
+    // Draw now, so fitView finds the new places of cards just added.
+    flushSync(() => {
+      flow.setNodes(arranged.nodes)
+      flow.setEdges(arranged.edges)
+    })
+    flow.fitView({ ...FIT_VIEW_OPTIONS, duration: GLIDE_MS })
+    startGlide(nodes, edges, setGlide)
+  }
+
   // Runs the agent and logs its work in the chat, starting with `firstStep`.
   // The client refuses to while a question about removals is open, so every
   // run answers it.
@@ -92,6 +110,8 @@ function AgentPanel({
     const edits = history.edits
     history.edits = []
     let wereEditsRead = false
+    const hadCards = flow.getNodes().length > 0
+    let needsArranging = false
     const nextPosition = placeBelow(flow.getNodes())
     const workId = crypto.randomUUID()
     setMessages((current) => [
@@ -145,6 +165,10 @@ function AgentPanel({
                 applyEdit(flow, state as GraphState, event.delta, nextPosition)
               )
               history.by = "user"
+              // A longer path is one field, such as a name or a role.
+              needsArranging ||= event.delta.some(
+                ({ path }) => path.split("/").length === 3
+              )
             },
             onCustomEvent: ({ event }) => {
               if (event.name === "chat_title") setTitle(event.value as string)
@@ -170,6 +194,7 @@ function AgentPanel({
         // The request or its stream failed. A RUN_ERROR comes as an event.
         add("agent", FAILED)
       }
+      if (needsArranging) arrangeBoard(hadCards)
       // The run failed early, or only removed or kept characters, so the model
       // has not seen these. The next message sends them again.
       if (!wereEditsRead) history.edits.unshift(...edits)

@@ -63,3 +63,21 @@ export type ContextUsage = { used: number; window: number }
 
 // A direction or an offset on the board, in flow units.
 export type Vector = { x: number; y: number }
+
+// An edge's line: its two ends, the two points it bends towards, and where its
+// label sits.
+export type Curve = {
+  source: Vector
+  c1: Vector
+  c2: Vector
+  target: Vector
+  label: Vector
+}
+
+// Cards and edges on their way to new places: where each one was, by id, and
+// how much of the way remains, from 1 to 0. A card's place is its top left.
+export type Glide = {
+  cards: Map<string, Vector>
+  curves: Map<string, Curve>
+  remaining: number
+}

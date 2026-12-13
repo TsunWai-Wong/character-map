@@ -2,6 +2,12 @@ import { Button as ButtonPrimitive } from "@base-ui/react/button"
 import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "cn"
 
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@workspace/ui/components/tooltip"
+
 const buttonVariants = cva(
   "group/button inline-flex shrink-0 items-center justify-center rounded-lg border border-transparent bg-clip-padding text-sm font-medium whitespace-nowrap transition-all outline-none select-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 active:not-aria-[haspopup]:translate-y-px disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
   {
@@ -39,18 +45,40 @@ const buttonVariants = cva(
   }
 )
 
+// `tooltip` shows on hover and focus. It is also the button's accessible name,
+// unless `aria-label` gives another.
 function Button({
   className,
   variant = "default",
   size = "default",
+  tooltip,
+  tooltipSide,
   ...props
-}: ButtonPrimitive.Props & VariantProps<typeof buttonVariants>) {
-  return (
+}: ButtonPrimitive.Props &
+  VariantProps<typeof buttonVariants> & {
+    tooltip?: string
+    tooltipSide?: "top" | "right" | "bottom" | "left"
+  }) {
+  const button = (
     <ButtonPrimitive
       data-slot="button"
+      aria-label={tooltip}
       className={cn(buttonVariants({ variant, size, className }))}
       {...props}
     />
+  )
+  if (!tooltip) return button
+  return (
+    <Tooltip>
+      {/* Around the button, because a disabled one gets no pointer events. */}
+      <TooltipTrigger render={<span className="flex" />}>
+        {button}
+      </TooltipTrigger>
+      {/* Far enough to clear the bar a button may sit in. */}
+      <TooltipContent side={tooltipSide} sideOffset={10}>
+        {tooltip}
+      </TooltipContent>
+    </Tooltip>
   )
 }
 

@@ -4,20 +4,36 @@ import { Handle, Position, useReactFlow, type NodeProps } from "@xyflow/react"
 
 import { cn } from "@workspace/ui/lib/utils"
 
+import { GlideContext } from "./glide"
 import { HoveredEdgeContext } from "./hovered-edge-context"
 import { PhotoUrlPicker } from "./photo-url-picker"
 import { RoleIconPicker } from "./role-icon-picker"
 import type { CharacterNodeType } from "./types"
 
 // A name card: photo on the left; role icon and editable name on the right.
-function CharacterNode({ id, data, selected }: NodeProps<CharacterNodeType>) {
+function CharacterNode({
+  id,
+  data,
+  selected,
+  positionAbsoluteX,
+  positionAbsoluteY,
+}: NodeProps<CharacterNodeType>) {
   const { updateNodeData } = useReactFlow()
   const [brokenImage, setBrokenImage] = useState<string>()
   const hoveredEdge = use(HoveredEdgeContext)
   const linked = hoveredEdge?.source === id || hoveredEdge?.target === id
+  const { glide } = use(GlideContext)
+  const from = glide?.cards.get(id)
 
   return (
     <div
+      style={
+        glide && from
+          ? {
+              translate: `${(from.x - positionAbsoluteX) * glide.remaining}px ${(from.y - positionAbsoluteY) * glide.remaining}px`,
+            }
+          : undefined
+      }
       className={cn(
         "flex h-32 w-72 animate-in gap-3 rounded-xl border border-black/10 bg-background p-2 shadow-sm transition-[border-color,box-shadow] animation-duration-300 fade-in motion-reduce:animate-none",
         selected && "ring-2 ring-am-blue",

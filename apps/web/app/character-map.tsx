@@ -5,6 +5,7 @@ import { ReactFlowProvider } from "@xyflow/react"
 
 import { AgentPanel } from "./agent-panel"
 import { Board } from "./board"
+import { GlideProvider } from "./glide"
 import { GraphTitle } from "./graph-title"
 import type { BoardHistory } from "./types"
 
@@ -20,9 +21,14 @@ function CharacterMap({ suggestedQueries }: { suggestedQueries: string[] }) {
   return (
     // Also around the panel, so the agent can change the board.
     <ReactFlowProvider>
-      <Board historyRef={historyRef} />
-      <GraphTitle initialTitle="Character map" />
-      <AgentPanel suggestedQueries={suggestedQueries} historyRef={historyRef} />
+      <GlideProvider>
+        <Board historyRef={historyRef} />
+        <GraphTitle initialTitle="Character map" />
+        <AgentPanel
+          suggestedQueries={suggestedQueries}
+          historyRef={historyRef}
+        />
+      </GlideProvider>
     </ReactFlowProvider>
   )
 }

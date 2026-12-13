@@ -18,7 +18,7 @@ function ZoomBar() {
       <Button
         variant="ghost"
         size="icon"
-        aria-label="Zoom out"
+        tooltip="Zoom out"
         onClick={() => zoomOut({ duration: 200 })}
       >
         <Minus />
@@ -29,7 +29,7 @@ function ZoomBar() {
       <Button
         variant="ghost"
         size="icon"
-        aria-label="Zoom in"
+        tooltip="Zoom in"
         onClick={() => zoomIn({ duration: 200 })}
       >
         <Plus />
@@ -37,7 +37,7 @@ function ZoomBar() {
       <div className="mx-1 h-5 w-px bg-border" />
       <Button
         variant="ghost"
-        aria-label="Fit to screen"
+        tooltip="Fit to screen"
         onClick={() => fitView({ ...FIT_VIEW_OPTIONS, duration: 300 })}
       >
         Fit
