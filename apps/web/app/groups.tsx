@@ -14,24 +14,24 @@ const GROUP_COLORS: Record<GroupColor, string> = {
   brown: "#5b2c0d",
 }
 
-// The groups on the board, and the draft: the one that is open in the box. Its
-// changes already show in `groups`, but only setGroups saves them.
+// The groups as the board shows them, and as saved. They differ in the draft:
+// the group that is open in the box.
 const GroupsContext = createContext<{
   groups: Group[]
-  setGroups: (groups: Group[]) => void
+  saved: Group[]
+  setSaved: (groups: Group[]) => void
   draft: Group | null
   setDraft: (draft: Group | null) => void
-  isNew: boolean
 }>({
   groups: [],
-  setGroups: () => {},
+  saved: [],
+  setSaved: () => {},
   draft: null,
   setDraft: () => {},
-  isNew: false,
 })
 
 function GroupsProvider({ children }: { children: ReactNode }) {
-  const [saved, setGroups] = useState<Group[]>([])
+  const [saved, setSaved] = useState<Group[]>([])
   const [draft, setDraft] = useState<Group | null>(null)
   const isNew = draft !== null && !saved.some(({ id }) => id === draft.id)
   const groups = isNew
@@ -39,7 +39,7 @@ function GroupsProvider({ children }: { children: ReactNode }) {
     : saved.map((group) => (group.id === draft?.id ? draft : group))
 
   return (
-    <GroupsContext value={{ groups, setGroups, draft, setDraft, isNew }}>
+    <GroupsContext value={{ groups, saved, setSaved, draft, setDraft }}>
       {children}
     </GroupsContext>
   )

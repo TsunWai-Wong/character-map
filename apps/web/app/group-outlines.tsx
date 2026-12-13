@@ -1,14 +1,11 @@
 import { use } from "react"
 import { ViewportPortal } from "@xyflow/react"
 
-import { outlineCards } from "./card-outline"
+import { outlineCards, PADDING } from "./card-outline"
 import { CARD } from "./edge-curve"
 import { GlideContext } from "./glide"
 import { GROUP_COLORS, GroupsContext } from "./groups"
 import type { CharacterNodeType, Group, Vector } from "./types"
-
-// Space between the cards of a group and its border.
-const PADDING = 28
 
 // Added for a group that shares a card with an earlier one, so their borders
 // don't lie on top of each other.

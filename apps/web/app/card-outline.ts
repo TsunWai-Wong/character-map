@@ -2,12 +2,19 @@ import { CARD } from "./edge-curve"
 import { turn } from "./edge-sides"
 import type { Vector } from "./types"
 
+// Space between the cards of a group and its border.
+const PADDING = 28
+
 // Points around each card, 8 for each of its round corners.
 const POINTS = 32
 
 // The tight outline around cards, this far from them: the convex hull of the
 // points around each (Andrew's monotone chain).
-function outlineCards(centres: Vector[], padding: number): Vector[] {
+function outlineCards(
+  centres: Vector[],
+  padding: number,
+  { width, height } = CARD
+): Vector[] {
   const points = centres
     .flatMap(({ x, y }) =>
       Array.from({ length: POINTS }, (_, index) => {
@@ -15,8 +22,8 @@ function outlineCards(centres: Vector[], padding: number): Vector[] {
         const across = Math.cos(angle)
         const down = Math.sin(angle)
         return {
-          x: x + (Math.sign(across) * CARD.width) / 2 + across * padding,
-          y: y + (Math.sign(down) * CARD.height) / 2 + down * padding,
+          x: x + (Math.sign(across) * width) / 2 + across * padding,
+          y: y + (Math.sign(down) * height) / 2 + down * padding,
         }
       })
     )
@@ -35,4 +42,4 @@ function halfHull(points: Vector[]) {
   return hull.slice(0, -1)
 }
 
-export { outlineCards }
+export { outlineCards, PADDING }

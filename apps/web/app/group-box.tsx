@@ -7,6 +7,7 @@ import { Input } from "@workspace/ui/components/input"
 import { GroupColorPicker } from "./group-color-picker"
 import { GROUP_COLORS, GroupsContext, toggleMember } from "./groups"
 import type { CharacterNodeType, Group } from "./types"
+import { useArrangeBoard } from "./use-arrange-board"
 
 // Makes or edits a group. Its members are picked on the board (see board.tsx).
 function GroupBox({
@@ -18,14 +19,20 @@ function GroupBox({
   nodes: CharacterNodeType[]
   onClose: () => void
 }) {
-  const { groups, setGroups, setDraft, isNew } = use(GroupsContext)
+  const { groups, saved, setSaved, setDraft } = use(GroupsContext)
+  const arrangeBoard = useArrangeBoard()
+  const isNew = !saved.some(({ id }) => id === draft.id)
   const title = isNew ? "Group characters" : "Edit group"
   const color = GROUP_COLORS[draft.color]
   const members = nodes.filter(({ id }) => draft.members.includes(id))
 
   function save(next: Group[]) {
-    setGroups(next)
+    setSaved(next)
     onClose()
+    const membersIn = (groups: Group[]) =>
+      groups.find(({ id }) => id === draft.id)?.members.join()
+    // A new name or colour moves nothing.
+    if (membersIn(next) !== membersIn(saved)) arrangeBoard(next, true)
   }
 
   return (

@@ -1,6 +1,13 @@
 "use client"
 
-import { use, useState, useTransition, type RefObject } from "react"
+import {
+  use,
+  useEffect,
+  useRef,
+  useState,
+  useTransition,
+  type RefObject,
+} from "react"
 import { flushSync } from "react-dom"
 import { HttpAgent, type ResumeEntry } from "@ag-ui/client"
 import { useReactFlow } from "@xyflow/react"
@@ -10,10 +17,9 @@ import { Button } from "@workspace/ui/components/button"
 import { cn } from "@workspace/ui/lib/utils"
 
 import { AgentComposer, FADE_IN, FADE_OUT } from "./agent-composer"
-import { arrange } from "./arrange"
 import { ChatMessages } from "./chat-messages"
-import { GLIDE_MS, GlideContext, startGlide } from "./glide"
 import { applyEdit, placeBelow, readGraph, readSelection } from "./graph-state"
+import { GroupsContext } from "./groups"
 import type {
   BoardHistory,
   CharacterNodeType,
@@ -22,7 +28,7 @@ import type {
   GraphState,
   Step,
 } from "./types"
-import { FIT_VIEW_OPTIONS } from "./zoom-bar"
+import { useArrangeBoard } from "./use-arrange-board"
 
 // POST /agent in apps/api/src/server.py.
 const AGENT_URL = `${process.env.NEXT_PUBLIC_AGENT_API_URL}/agent`
@@ -41,7 +47,13 @@ function AgentPanel({
   // One agent per chat. Its thread id is the chat's session on the server.
   const [agent] = useState(() => new HttpAgent({ url: AGENT_URL }))
   const flow = useReactFlow<CharacterNodeType>()
-  const { setGlide } = use(GlideContext)
+  const arrangeBoard = useArrangeBoard()
+  const { groups } = use(GroupsContext)
+  // The user can change groups during a run, so its end needs the latest.
+  const groupsRef = useRef(groups)
+  useEffect(() => {
+    groupsRef.current = groups
+  }, [groups])
   // The model names the chat during its first run.
   const [title, setTitle] = useState("New chat")
   const [messages, setMessages] = useState<ChatMessage[]>([])
@@ -80,20 +92,6 @@ function AgentPanel({
         ? startStep("board", `Removing ${names}`, `Removed ${names}`)
         : startStep("board", `Keeping ${names}`, `Kept ${names}`)
     )
-  }
-
-  // Arranges the board after the agent added or removed something on it.
-  function arrangeBoard(fromCurrent: boolean) {
-    const nodes = flow.getNodes()
-    const edges = flow.getEdges()
-    const arranged = arrange(nodes, edges, fromCurrent)
-    // Draw now, so fitView finds the new places of cards just added.
-    flushSync(() => {
-      flow.setNodes(arranged.nodes)
-      flow.setEdges(arranged.edges)
-    })
-    flow.fitView({ ...FIT_VIEW_OPTIONS, duration: GLIDE_MS })
-    startGlide(nodes, edges, setGlide)
   }
 
   // Runs the agent and logs its work in the chat, starting with `firstStep`.
@@ -195,7 +193,7 @@ function AgentPanel({
         // The request or its stream failed. A RUN_ERROR comes as an event.
         add("agent", FAILED)
       }
-      if (needsArranging) arrangeBoard(hadCards)
+      if (needsArranging) arrangeBoard(groupsRef.current, hadCards)
       // The run failed early, or only removed or kept characters, so the model
       // has not seen these. The next message sends them again.
       if (!wereEditsRead) history.edits.unshift(...edits)
