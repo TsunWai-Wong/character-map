@@ -96,3 +96,36 @@
 .react-flow.adding-node .react-flow__pane::before {
   cursor: crosshair;
 }
+
+/* Drops in from above and springs past its place, like an iOS banner, stays a
+   while, then rises away. Waits while the pointer is on it. Without motion it
+   only fades. */
+.message-bar {
+  --message-bar-away: translateY(-140%) scale(0.9);
+  animation: message-bar 5s;
+}
+
+.message-bar:hover {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .message-bar {
+    --message-bar-away: none;
+  }
+}
+
+@keyframes message-bar {
+  0%,
+  100% {
+    opacity: 0;
+    transform: var(--message-bar-away);
+    animation-timing-function: cubic-bezier(0.3, 1.5, 0.6, 1);
+  }
+  9%,
+  95% {
+    opacity: 1;
+    transform: none;
+    animation-timing-function: cubic-bezier(0.5, 0, 0.8, 0.4);
+  }
+}

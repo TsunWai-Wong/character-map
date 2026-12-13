@@ -27,8 +27,9 @@ import { HoveredEdgeContext } from "./hovered-edge-context"
 import { GRIP_RADIUS } from "./edge-grip"
 import { chooseSides } from "./edge-sides"
 import { LabeledEdge } from "./labeled-edge"
+import { MessageBar } from "./message-bar"
 import { Toolbar } from "./toolbar"
-import type { BoardHistory, CharacterNodeType, Tool } from "./types"
+import type { BoardHistory, CharacterNodeType, Relation, Tool } from "./types"
 import { ZoomBar } from "./zoom-bar"
 
 const NODE_TYPES = { character: CharacterNode }
@@ -40,6 +41,8 @@ function Board({ historyRef }: { historyRef: RefObject<BoardHistory> }) {
   const [tool, setTool] = useState<Tool | null>(null)
   const [edgeSource, setEdgeSource] = useState<string | null>(null)
   const [hoveredEdge, setHoveredEdge] = useState<Edge | null>(null)
+  // When an edge over the limit was last refused, or 0 once that is read.
+  const [refusedAt, setRefusedAt] = useState(0)
   const { screenToFlowPosition } = useReactFlow()
   const connecting = useConnection((connection) => connection.inProgress)
 
@@ -48,6 +51,13 @@ function Board({ historyRef }: { historyRef: RefObject<BoardHistory> }) {
     () => recordEdit(historyRef.current, readGraph(nodes, edges)),
     [historyRef, nodes, edges]
   )
+
+  // Two characters have at most one edge each way. Says so if this is another.
+  function checkLimit(edge: Relation & { id?: string }) {
+    const taken = isTaken(edge, edges)
+    if (taken) setRefusedAt(Date.now())
+    return !taken
+  }
 
   function resetTool() {
     setTool(null)
@@ -81,11 +91,8 @@ function Board({ historyRef }: { historyRef: RefObject<BoardHistory> }) {
 
     const id = crypto.randomUUID()
     const edge = { id, source: edgeSource, target: node.id }
-    setEdges((current) =>
-      isTaken(edge, current)
-        ? current
-        : addEdge(chooseSides(edge, current, nodes), current)
-    )
+    if (checkLimit(edge))
+      setEdges((current) => addEdge(chooseSides(edge, current, nodes), current))
     resetTool()
   }
 
@@ -106,23 +113,19 @@ function Board({ historyRef }: { historyRef: RefObject<BoardHistory> }) {
         onNodeClick={handleNodeClick}
         onEdgeMouseEnter={(_, edge) => setHoveredEdge(edge)}
         onEdgeMouseLeave={() => setHoveredEdge(null)}
-        onConnect={(connection) =>
-          setEdges((current) =>
-            isTaken(connection, current)
-              ? current
-              : addEdge(connection, current)
-          )
-        }
+        onConnect={(connection) => {
+          if (checkLimit(connection))
+            setEdges((current) => addEdge(connection, current))
+        }}
         // Drag either end of an edge onto any side of a card to move it.
-        onReconnect={(oldEdge, connection) =>
-          setEdges((current) =>
-            isTaken({ ...connection, id: oldEdge.id }, current)
-              ? current
-              : reconnectEdge(oldEdge, connection, current, {
-                  shouldReplaceId: false,
-                })
-          )
-        }
+        onReconnect={(oldEdge, connection) => {
+          if (checkLimit({ ...connection, id: oldEdge.id }))
+            setEdges((current) =>
+              reconnectEdge(oldEdge, connection, current, {
+                shouldReplaceId: false,
+              })
+            )
+        }}
         // The edge is hidden while its end is dragged, so it never gets a
         // mouse leave; clear its hover highlight here instead.
         onReconnectEnd={() => setHoveredEdge(null)}
@@ -148,6 +151,14 @@ function Board({ historyRef }: { historyRef: RefObject<BoardHistory> }) {
       />
       <ArrangeBar />
       <ZoomBar />
+      {refusedAt > 0 && (
+        <MessageBar
+          // A new refusal starts its time again.
+          key={refusedAt}
+          text="Two characters can have only one edge in each direction."
+          onClose={() => setRefusedAt(0)}
+        />
+      )}
     </HoveredEdgeContext>
   )
 }

@@ -28,7 +28,7 @@ function readGraph(nodes: CharacterNodeType[], edges: Edge[]): GraphState {
 // Whether another edge already goes from the same card to the same card. Two
 // characters have at most one relation each way.
 function isTaken(
-  { id, source, target }: { id?: string; source: string; target: string },
+  { id, source, target }: Relation & { id?: string },
   edges: Edge[]
 ) {
   return edges.some(
