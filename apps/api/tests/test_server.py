@@ -517,12 +517,19 @@ def test_added_characters_get_photos(
     events = _stream_run(client)
     _stream_run(client)
 
-    assert [event["type"] for event in events[-3:]] == [
+    assert [event["type"] for event in events[-5:]] == [
         "STEP_FINISHED",
+        "CUSTOM",
         "STATE_DELTA",
+        "CUSTOM",
         "RUN_FINISHED",
     ]
-    [change] = events[-2]["delta"]
+    step = {"id": "photos", "kind": "photos", "doing": "Looking for photos"}
+    assert [events[-4]["value"], events[-2]["value"]] == [
+        {**step, "status": "active", "done": ""},
+        {**step, "status": "done", "done": "Added 1 of 2 photos"},
+    ]
+    [change] = events[-3]["delta"]
     assert change["path"].startswith("/characters/jonas-")
     assert change["path"].endswith("/image")
     assert change["value"] == "Jonas.png"
@@ -570,7 +577,7 @@ def test_add_photos_fills_cards_on_the_board(
     events = _stream_run(client, state=state)
     _stream_run(client, state=state)
 
-    assert events[-2]["delta"] == [
+    assert events[-3]["delta"] == [
         {"op": "add", "path": "/characters/m1/image", "value": "Martha.png"},
         {"op": "add", "path": "/characters/m2/image", "value": "Martha.png"},
     ]
@@ -586,7 +593,10 @@ def test_no_photos_before_a_title_is_known(
     """Without a plot to take the title from, the run just ends."""
     client = _serve_answers(monkeypatch, [_add("Martha")])
 
-    assert _stream_run(client)[-1]["type"] == "RUN_FINISHED"
+    events = _stream_run(client)
+
+    assert events[-1]["type"] == "RUN_FINISHED"
+    assert "CUSTOM" not in [event["type"] for event in events]
     assert photo_calls == []
 
 

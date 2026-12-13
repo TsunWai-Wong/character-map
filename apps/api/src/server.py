@@ -395,18 +395,23 @@ def _add_photos(
         for call in (event.payload or {})["tool_calls"]
         if call["name"] == "find_plot"
     ]
-    found = {}
-    if names and plots:
-        plot = plots[-1]
-        found = photos.find_photos(
-            plot["title"],
-            plot["kind"],
-            list(dict.fromkeys(names.values())),
-            plot.get("fandom_wiki"),
-        )
-    stream.send_images(
-        {id_: found[name] for id_, name in names.items() if name in found}
+    if not names or not plots:
+        # Still records that the photos the model asked for are missing.
+        stream.send_images({})
+        return
+    plot = plots[-1]
+    doing = "Looking for photos"
+    stream.send_step("photos", doing)
+    found = photos.find_photos(
+        plot["title"],
+        plot["kind"],
+        list(dict.fromkeys(names.values())),
+        plot.get("fandom_wiki"),
     )
+    images = {id_: found[name] for id_, name in names.items() if name in found}
+    stream.send_images(images)
+    added = f"Added {len(images)} of {len(names)} photos"
+    stream.send_step("photos", doing, added if images else "No photos found")
 
 
 def _count_tokens(state: RunState) -> TokenUsage:

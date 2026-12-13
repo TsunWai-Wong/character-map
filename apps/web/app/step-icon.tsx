@@ -7,7 +7,7 @@ import type { Step } from "./types"
 import "./step-icon.css"
 
 // The icon of a step in the work log. While the step is active, each kind has
-// its own icon and movement (see step-icon.css).
+// its own icon and movement (see step-icon.css). Any other kind is a wrench.
 function StepIcon({ kind, status }: Pick<Step, "kind" | "status">) {
   // Steps that were already done, such as when the log is opened, stay still.
   const [wasDone] = useState(status === "done")
@@ -30,13 +30,14 @@ function StepIcon({ kind, status }: Pick<Step, "kind" | "status">) {
   if (status === "failed") return <CircleX className="size-4" />
   if (kind === "thinking") return <ThinkingIcon />
   if (kind === "board") return <Workflow className="step-board size-4" />
-  if (kind === "tool") return <Wrench className="step-tool size-4" />
-  return (
-    <BookOpen className="step-plot size-4">
-      {/* The page that turns. At rest it traces the book's right half. */}
-      <path d="M12 5a5 5 0 0 1 4-2h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4a5 5 0 0 0-4 2z" />
-    </BookOpen>
-  )
+  if (kind === "plot")
+    return (
+      <BookOpen className="step-plot size-4">
+        {/* The page that turns. At rest it traces the book's right half. */}
+        <path d="M12 5a5 5 0 0 1 4-2h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4a5 5 0 0 0-4 2z" />
+      </BookOpen>
+    )
+  return <Wrench className="step-tool size-4" />
 }
 
 // Three hexagons around the centre, each drawn from its top corner.

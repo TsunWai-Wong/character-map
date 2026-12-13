@@ -118,6 +118,20 @@ class UiStream:
             self._send_chunk(answer, is_thought=False)
             self._close_message()
 
+    def send_step(self, kind: str, doing: str, done: str = "") -> None:
+        """Show work of the server's own in the work log.
+
+        Call it before the work, then again after it with what came of it.
+
+        Args:
+            kind: What the work is, such as "photos". It picks the icon.
+            doing: The text during the work, such as "Looking for photos".
+            done: The text after it, such as "Added 3 of 4 photos".
+        """
+        status = "done" if done else "active"
+        step = {"id": kind, "kind": kind, "status": status, "doing": doing}
+        self._send(CustomEvent(name="work_step", value={**step, "done": done}))
+
     def send_images(self, images: dict[str, str]) -> None:
         """Set characters' photos, all in one change.
 
