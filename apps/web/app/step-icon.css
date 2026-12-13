@@ -1,5 +1,24 @@
 /* How each icon in the work log moves (see step-icon.tsx). Without motion they
-   are plain outlines. A turn's easing overshoots, so it snaps into place. */
+   stand still. A turn's easing overshoots, so it snaps into place. */
+
+/* Where the squares of the board rest, and what is solid. */
+.step-board rect:nth-of-type(2) {
+  translate: 13px 0;
+}
+
+.step-board rect:nth-of-type(3) {
+  translate: 13px 13px;
+}
+
+.step-board rect:nth-of-type(4) {
+  translate: 0 13px;
+}
+
+.step-board rect:first-of-type,
+.step-photos :not(rect) {
+  fill: currentColor;
+}
+
 @media (prefers-reduced-motion: no-preference) {
   /* Thinking: the hexagons snap round by a third, then rest, while they light
      up one after another. They shrink mid-turn. */
@@ -22,24 +41,49 @@
     animation-delay: -0.6s;
   }
 
-  /* Updating the board: two cards snap from corner to corner. They take turns
-     being filled, and the relation between them is drawn again at each stop. */
-  .step-board {
-    animation: step-quarter-turns 3.6s cubic-bezier(0.5, 0, 0.2, 1.5) infinite;
-  }
-
+  /* Updating the board: four squares spin to the next corner, the solid one just
+     ahead. The lines let go, then join them again. */
   .step-board rect {
-    fill: currentColor;
-    animation: step-light 1.8s infinite;
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: step-corners 4.8s cubic-bezier(0.5, 0, 0.2, 1.15) infinite;
   }
 
-  .step-board rect:last-child {
-    animation-delay: -0.9s;
+  .step-board rect:nth-of-type(2) {
+    animation-delay: -3.54s;
+  }
+
+  .step-board rect:nth-of-type(3) {
+    animation-delay: -2.34s;
+  }
+
+  .step-board rect:nth-of-type(4) {
+    animation-delay: -1.14s;
   }
 
   .step-board path {
-    stroke-dasharray: 12;
-    animation: step-draw 0.9s ease-in-out infinite;
+    stroke-dasharray: 7 20;
+    animation: step-join 1.2s ease-in-out infinite;
+  }
+
+  /* Looking for photos: the hills, then the sun, fly into the frame, stay, then
+     clear. */
+  .step-photos :not(rect) {
+    animation: step-assemble 2.4s infinite backwards;
+  }
+
+  .step-photos path:nth-of-type(1) {
+    --from: 11px 3px;
+  }
+
+  .step-photos path:nth-of-type(2) {
+    --from: -11px 3px;
+    animation-delay: 0.2s;
+  }
+
+  .step-photos circle {
+    --from: 0 -10px;
+    animation-delay: 0.4s;
   }
 
   /* Reading a plot: a solid page flips over and back, and the book tips with
@@ -60,15 +104,15 @@
     animation: step-wrench 1.2s infinite;
   }
 
-  /* Done, once: the circle pops out and settles, then its tick is drawn while
-     sparks fly off. */
+  /* Done, once: the circle pops out and settles, then its tick is drawn from
+     left to right while sparks fly off. */
   .step-done {
     animation: step-pop 0.6s ease-out;
   }
 
   .step-done path {
     stroke-dasharray: 12;
-    animation: step-draw 0.8s 0.3s ease-out backwards;
+    animation: step-tick 0.8s 0.3s ease-out backwards;
   }
 
   .step-done circle:last-child {
@@ -95,25 +139,78 @@
   }
 }
 
-@keyframes step-quarter-turns {
+/* The squares shrink on the way, so they never touch. */
+@keyframes step-corners {
   0%,
-  12% {
+  14% {
+    translate: 0 0;
     rotate: 0deg;
+    scale: 1;
+  }
+  19.5%,
+  44.5%,
+  69.5%,
+  94.5% {
+    scale: 0.6;
   }
   25%,
-  37% {
+  39% {
+    translate: 13px 0;
     rotate: 90deg;
+    scale: 1;
   }
   50%,
-  62% {
+  64% {
+    translate: 13px 13px;
     rotate: 180deg;
+    scale: 1;
   }
   75%,
-  87% {
+  89% {
+    translate: 0 13px;
     rotate: 270deg;
+    scale: 1;
   }
   100% {
+    translate: 0 0;
     rotate: 360deg;
+    scale: 1;
+  }
+}
+
+@keyframes step-join {
+  0%,
+  58.1%,
+  100% {
+    stroke-dashoffset: 7.5;
+  }
+  16%,
+  46% {
+    stroke-dashoffset: 0;
+  }
+  58% {
+    stroke-dashoffset: -7.5;
+  }
+}
+
+@keyframes step-assemble {
+  0% {
+    translate: var(--from);
+    opacity: 0;
+    animation-timing-function: cubic-bezier(0.2, 0.7, 0.3, 1.25);
+  }
+  10% {
+    opacity: 1;
+  }
+  26%,
+  78% {
+    translate: 0 0;
+    opacity: 1;
+  }
+  88%,
+  100% {
+    translate: 0 0;
+    opacity: 0;
   }
 }
 
@@ -140,10 +237,11 @@
   }
 }
 
-/* The lines it draws are both just under 12 units long. */
-@keyframes step-draw {
+/* The tick's path is just under 12 units long and starts at its right end. A
+   negative offset draws it from the left one. */
+@keyframes step-tick {
   from {
-    stroke-dashoffset: 12;
+    stroke-dashoffset: -12;
   }
   55%,
   to {
