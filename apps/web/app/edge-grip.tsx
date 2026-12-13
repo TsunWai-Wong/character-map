@@ -25,7 +25,7 @@ function EdgeGrip({
   x: number
   y: number
   outward: Vector
-  // How far the end was moved along its side (see edge-spread.ts).
+  // How far the end was moved along its side (see edge-curve.ts).
   shift: Vector
 }) {
   // React Flow draws the grab area at the middle of the side, so pass the

@@ -1,6 +1,7 @@
 import type { Context, JsonPatchOperation } from "@ag-ui/client"
 import type { Edge, ReactFlowInstance } from "@xyflow/react"
 
+import { chooseSides } from "./edge-sides"
 import type { CharacterNodeType, GraphState, Relation, Vector } from "./types"
 import { FIT_VIEW_OPTIONS } from "./zoom-bar"
 
@@ -115,25 +116,9 @@ function applyChange(
 
 // Draws a relation, unless the user deleted either of its cards.
 function addRelation(flow: Flow, id: string, relation: Relation) {
-  const source = flow.getNode(relation.source)
-  const target = flow.getNode(relation.target)
-  if (!source || !target) return
-  flow.addEdges({
-    id,
-    ...relation,
-    ...facingSides(source.position, target.position),
-  })
-}
-
-// The card sides a relation joins. In the same row it goes from bottom to
-// bottom, so it curves under the cards in between.
-function facingSides(source: Vector, target: Vector) {
-  const drop = target.y - source.y
-  const isSameRow = Math.abs(drop) < ROW_HEIGHT / 2
-  return {
-    sourceHandle: isSameRow || drop > 0 ? "bottom" : "top",
-    targetHandle: isSameRow || drop < 0 ? "bottom" : "top",
-  }
+  if (!flow.getNode(relation.source) || !flow.getNode(relation.target)) return
+  const edge = { id, ...relation }
+  flow.addEdges(chooseSides(edge, flow.getEdges(), flow.getNodes()))
 }
 
 export { applyEdit, placeBelow, readGraph, readSelection }

@@ -17,6 +17,7 @@ import "@xyflow/react/dist/style.css"
 
 import { cn } from "@workspace/ui/lib/utils"
 
+import { ArrangeBar } from "./arrange-bar"
 import "./board.css"
 import { recordEdit } from "./board-history"
 import { CharacterNode } from "./character-node"
@@ -24,6 +25,7 @@ import { DotGrid } from "./dot-grid"
 import { readGraph } from "./graph-state"
 import { HoveredEdgeContext } from "./hovered-edge-context"
 import { GRIP_RADIUS } from "./edge-grip"
+import { chooseSides } from "./edge-sides"
 import { LabeledEdge } from "./labeled-edge"
 import { Toolbar } from "./toolbar"
 import type { BoardHistory, CharacterNodeType, Tool } from "./types"
@@ -77,13 +79,9 @@ function Board({ historyRef }: { historyRef: RefObject<BoardHistory> }) {
     if (!edgeSource) return setEdgeSource(node.id)
     if (edgeSource === node.id) return
 
-    const connection = {
-      source: edgeSource,
-      target: node.id,
-      sourceHandle: "bottom",
-      targetHandle: "top",
-    }
-    setEdges((current) => addEdge(connection, current))
+    const id = crypto.randomUUID()
+    const edge = { id, source: edgeSource, target: node.id }
+    setEdges((current) => addEdge(chooseSides(edge, current, nodes), current))
     resetTool()
   }
 
@@ -138,6 +136,7 @@ function Board({ historyRef }: { historyRef: RefObject<BoardHistory> }) {
           setEdgeSource(null)
         }}
       />
+      <ArrangeBar />
       <ZoomBar />
     </HoveredEdgeContext>
   )
