@@ -172,6 +172,7 @@ function AgentPanel({
             },
             onCustomEvent: ({ event }) => {
               if (event.name === "chat_title") setTitle(event.value as string)
+              if (event.name === "work_step") show(event.value as Step)
               if (event.name !== "context_usage") return
               const usage = event.value as ContextUsage
               setContextUsed(usage.used / usage.window)
@@ -299,12 +300,10 @@ function dropThinking(steps: Step[]) {
   return steps.filter(({ kind }) => kind !== "thinking")
 }
 
-// Makes a step the latest one. One with the same id that had already started
-// moves to the end, and thinking goes away once anything follows it.
+// Makes a step the latest one. It replaces one with the same id, and thinking
+// goes away once anything follows it.
 function putStep(steps: Step[], step: Step) {
-  const others = dropThinking(steps)
-  const started = others.find(({ id }) => id === step.id)
-  return [...others.filter((other) => other !== started), started ?? step]
+  return [...dropThinking(steps).filter(({ id }) => id !== step.id), step]
 }
 
 // Without an id of its own, a step is the run's only one of its kind: a run

@@ -33,6 +33,7 @@ from agent.models import JsonObject
 from agent.providers import ChatChunk, ChatResponse, ToolCall, ToolResult, Usage
 
 from .blocks import (
+    AddPhotos,
     BlockAnswer,
     GraphBlock,
     MessageBlock,
@@ -75,6 +76,8 @@ class UiStream:
         self._blocks_done = 0
         # Whether a removal is on hold. Every block after it waits too.
         self._is_holding = False
+        # The characters the model wants photos of.
+        self.photo_ids: list[str] = []
 
     def send_event(self, event: RunEvent) -> None:
         """Send one event of the run."""
@@ -115,8 +118,24 @@ class UiStream:
             self._send_chunk(answer, is_thought=False)
             self._close_message()
 
+    def send_step(self, kind: str, doing: str, done: str = "") -> None:
+        """Show work of the server's own in the work log.
+
+        Call it before the work, then again after it with what came of it.
+
+        Args:
+            kind: What the work is, such as "photos". It picks the icon.
+            doing: The text during the work, such as "Looking for photos".
+            done: The text after it, such as "Added 3 of 4 photos".
+        """
+        status = "done" if done else "active"
+        step = {"id": kind, "kind": kind, "status": status, "doing": doing}
+        self._send(CustomEvent(name="work_step", value={**step, "done": done}))
+
     def send_images(self, images: dict[str, str]) -> None:
         """Set characters' photos, all in one change.
+
+        The run records which of the photos the model wants are missing.
 
         Args:
             images: The image URLs, by character id.
@@ -128,6 +147,12 @@ class UiStream:
             changes.append({"op": "add", "path": path, "value": url})
         if changes:
             self._send(StateDeltaEvent.model_validate({"delta": changes}))
+        missing = [id_ for id_ in self.photo_ids if id_ not in images]
+        if missing:
+            self._record_skip(
+                {"type": "add_photos", "ids": missing},
+                "No photo was found under the title of the last find_plot call.",
+            )
 
     def answer_held(self, approved: bool) -> None:
         """Apply the blocks the run held, in order.
@@ -161,6 +186,9 @@ class UiStream:
             [block] = BlockAnswer.model_validate({"blocks": [raw]}).blocks
             if isinstance(block, MessageBlock) or self._hold_block(block):
                 return
+            if isinstance(block, AddPhotos):
+                self._request_photos(block)
+                return
             changes = apply_block(self._graph, block)
         except ValidationError:
             self._record_skip(raw, "It does not match the schema.")
@@ -170,7 +198,23 @@ class UiStream:
             if changes:
                 self._send(StateDeltaEvent.model_validate({"delta": changes}))
 
-    def _hold_block(self, block: GraphBlock) -> bool:
+    def _request_photos(self, block: AddPhotos) -> None:
+        """Note whose photos to look up after the run.
+
+        Unknown characters and those that have a photo are skipped.
+        """
+        for name_or_id in block.ids:
+            try:
+                character_id = get_character_id(self._graph, name_or_id)
+                if self._graph.characters[character_id].image:
+                    raise BlockSkipped(f"{name_or_id!r} already has a photo.")
+                self.photo_ids.append(character_id)
+            except BlockSkipped as skipped:
+                self._record_skip(
+                    {"type": block.type, "ids": [name_or_id]}, str(skipped)
+                )
+
+    def _hold_block(self, block: GraphBlock | AddPhotos) -> bool:
         """Hold a removal the user must approve, and every block after it.
 
         Args:

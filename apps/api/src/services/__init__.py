@@ -28,5 +28,11 @@ def build_services(settings: Settings) -> Services:
     adapters = build_adapters(settings)
     return Services(
         plots=PlotService(adapters.wikipedia, adapters.fandom, settings),
-        characters=CharacterService(adapters.fandom, adapters.tvmaze, settings),
+        characters=CharacterService(
+            adapters.wikipedia,
+            adapters.fandom,
+            adapters.tvmaze,
+            adapters.tmdb,
+            settings,
+        ),
     )

@@ -11,17 +11,20 @@ from src.core.schema import Photo, WikiPage
 class MediaWikiAdapter:
     """Searches and reads pages on the wikis of one MediaWiki site."""
 
-    def __init__(self, http: HttpClient, api_url: str) -> None:
+    def __init__(self, http: HttpClient, api_url: str, photo_size_px: int) -> None:
         """Set up the adapter.
 
         Args:
             http: The client for the site's API.
             api_url: The API's URL, with {wiki} where the wiki's name goes,
                 such as the Wikipedia language or the Fandom subdomain.
+            photo_size_px: The longest side of an image, as originals can take
+                megabytes.
         """
         self.source = http.source
         self._http = http
         self._api_url = api_url
+        self._photo_size_px = photo_size_px
 
     def search_page(self, wiki: str, query: str) -> WikiPage | None:
         """Find the best matching article and read its source text.
@@ -146,7 +149,8 @@ class MediaWikiAdapter:
             "format": "json",
             "formatversion": 2,
             "prop": "pageimages|info|categories",
-            "piprop": "original",
+            "piprop": "thumbnail",
+            "pithumbsize": self._photo_size_px,
             "inprop": "url",
             "cllimit": "max",
         }
@@ -176,7 +180,7 @@ class MediaWikiAdapter:
             photos = []
             for page in sorted(pages, key=lambda page: page.get("index", 0)):
                 names = [c["title"].casefold() for c in page.get("categories", [])]
-                if not page.get("original"):
+                if not page.get("thumbnail"):
                     continue
                 found = any(word in name for word in words for name in names)
                 if found != has_category:
@@ -187,7 +191,7 @@ class MediaWikiAdapter:
                         url=page["fullurl"],
                         fetched_at=fetched.fetched_at,
                         name=page["title"],
-                        image_url=page["original"]["source"],
+                        image_url=page["thumbnail"]["source"],
                     )
                 )
             return photos

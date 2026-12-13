@@ -58,7 +58,14 @@ curl -N localhost:8000/agent -H 'Content-Type: application/json' \
   `{ id, before, after }`. An added item has no `before`, and a removed one no
   `after`.
 - After the reply, one more `STATE_DELTA` sets the photos of the characters the
-  agent added. A chat that has read no plot gets none.
+  agent added, and of those it named in an `add_photos` block. It never replaces
+  a photo. A chat that has read no plot gets none. The run records which of the
+  named ones got no photo.
+- `CUSTOM` `work_step` shows work of the server's own in the panel's work log,
+  such as that search for photos. It is `{ id, kind, status, doing, done }`, and
+  one with the same `id` replaces the last. To show other work, call
+  `UiStream.send_step` before and after it. The panel needs no change, unless the
+  `kind` should have its own icon (`step-icon.tsx`).
 - After each model call, `CUSTOM` `context_usage` carries `{ used, window }`:
   that call's input and output tokens, without thinking, and the model's token
   budget. It drops on the first call after `ContextBudget` summarizes older

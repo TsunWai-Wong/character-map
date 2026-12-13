@@ -33,10 +33,10 @@ Asking for a season range avoids both limits.
 
 ## Character photos
 
-Not a tool: the model never asks for photos. After each reply, the server
-looks up the characters the agent added (`CharacterService.find_photos`) and
-sends their photos as one change. The title is the one in the chat's last
-`find_plot` call.
+Not a tool: the model never sees a photo's URL. After each reply, the server
+looks up the characters the agent added, and those it named in an
+`add_photos` block (`CharacterService.find_photos`). It sends their photos as
+one change. The title is the one in the chat's last `find_plot` call.
 
 1. **Fandom, exact titles.** One request covers the whole cast. Redirects are
    followed, so "Saul Goodman" finds the "Jimmy McGill" page. A page that only
@@ -48,15 +48,26 @@ sends their photos as one change. The title is the one in the chat's last
    "Saul's House".
 3. **TVmaze (series only).** The show's main cast, for the names still
    missing. TVmaze has no movies.
+4. **Wikipedia (movies only).** The article's cast list says who plays whom, as
+   in "Song Kang-ho as Kim Ki-taek". One more request gets the actors' photos.
+5. **TMDB (movies only).** The movie's cast, with more of the small roles. It is
+   off without `TMDB_ACCESS_TOKEN`.
+
+Wikipedia and TMDB show the actor, not the character. So an animated movie skips
+both, as its actors only lend their voices. Photos from Fandom and Wikipedia are
+scaled down to `photo_size_px`, because originals can take megabytes.
+
+The app does not credit photos yet. Before it goes public, Wikipedia's need their
+author and license, and TMDB asks for its logo and a notice.
 
 ## Fandom wiki names
 
-Fandom has no open cross-wiki search; it is behind a bot check. The wiki is
-guessed from the title ("Breaking Bad" → `breakingbad`). Fandom redirects
-moved wikis, such as `sherlock` to `bakerstreet`. For photos, a title that
-starts with "The" is also tried without it, as "The Matrix" is on `matrix`.
-The model can pass `fandom_wiki` to `find_plot`, and photos then try that
-first.
+Fandom has no open cross-wiki search; it is behind a bot check. So the model
+must name the wiki in `find_plot`'s `fandom_wiki`. The title alone is not enough:
+"The Empire Strikes Back" is on `starwars`. If that wiki does not exist, photos
+try the title ("Breaking Bad" → `breakingbad`), then the title without "The", as
+"The Matrix" is on `matrix`. Fandom redirects moved wikis, such as `sherlock` to
+`bakerstreet`.
 
 ## Rate limits
 

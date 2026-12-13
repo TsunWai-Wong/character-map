@@ -95,6 +95,26 @@ def find_transclusions(wikitext: str) -> list[str]:
     return re.findall(r"\{\{\s*:\s*([^{}|]+?)\s*\}\}", wikitext)
 
 
+def read_cast(wikitext: str) -> dict[str, str]:
+    """Read who plays whom from a cast list.
+
+    Args:
+        wikitext: The list's source text, with lines such as
+            "* [[Song Kang-ho]] as Kim Ki-taek, the father".
+
+    Returns:
+        The title of each actor's article, by character. Actors without an
+        article are left out.
+    """
+    # A name ends at punctuation, or where a description starts in lowercase.
+    name_end = r"[,:;(]|\s(?=[a-z–—-])"
+    lines = re.findall(r"^\*+[\s']*\[\[([^\[\]|]+).*?\bas\s+(.+)$", wikitext, re.M)
+    return {
+        re.split(name_end, clean_wikitext(role))[0].strip(): actor
+        for actor, role in lines
+    }
+
+
 def clean_wikitext(wikitext: str) -> str:
     """Turn source text into the plain text a reader sees.
 

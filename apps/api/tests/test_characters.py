@@ -6,9 +6,10 @@ from typing import Any, cast
 import pytest
 
 from src.adapters.mediawiki import MediaWikiAdapter
+from src.adapters.tmdb import TmdbAdapter
 from src.adapters.tvmaze import TvmazeAdapter
 from src.core.errors import ProviderError
-from src.core.schema import Photo
+from src.core.schema import Photo, WikiPage
 from src.services.characters import CharacterService
 from tests.fakes import make_settings
 
@@ -94,17 +95,68 @@ class _FakeFandom:
         return [_make_photo(self.source, name) for name in names]
 
 
-class _FakeTvmaze:
-    """Stands in for TvmazeAdapter. Serves a set cast."""
+class _FakeWikipedia:
+    """Stands in for MediaWikiAdapter. Serves one article and any actor's photo."""
 
-    def __init__(self, names: list[str], error: ProviderError | None = None) -> None:
+    def __init__(self, wikitext: str = "") -> None:
+        """Set up the fake.
+
+        Args:
+            wikitext: The article's source text.
+        """
+        self.source = "wikipedia"
+        self.wikitext = wikitext
+        self.calls: list[str] = []
+
+    def search_page(self, wiki: str, query: str) -> WikiPage:
+        """Record the search and return the article.
+
+        Args:
+            wiki: The language.
+            query: The search text.
+
+        Returns:
+            The article.
+        """
+        self.calls.append(query)
+        return WikiPage(
+            source=self.source,
+            url="https://wikipedia.test/Article",
+            fetched_at=_FETCHED_AT,
+            title="Article",
+            wikitext=self.wikitext,
+        )
+
+    def fetch_photos(
+        self, wiki: str, titles: list[str], skip_categories: list[str]
+    ) -> dict[str, Photo]:
+        """Return a photo of each actor.
+
+        Args:
+            wiki: The language.
+            titles: The actors.
+            skip_categories: The words for pages to skip.
+
+        Returns:
+            The photos, by actor.
+        """
+        return {title: _make_photo(self.source, title) for title in titles}
+
+
+class _FakeCast:
+    """Stands in for TvmazeAdapter and TmdbAdapter. Serves a set cast."""
+
+    def __init__(
+        self, names: list[str], error: ProviderError | None = None, source: str = "tv"
+    ) -> None:
         """Set up the fake.
 
         Args:
             names: The cast's character names.
             error: Raised by every call, if given.
+            source: The API's name.
         """
-        self.source = "tvmaze"
+        self.source = source
         self.names = names
         self.error = error
         self.calls: list[str] = []
@@ -125,21 +177,29 @@ class _FakeTvmaze:
 
 
 def _make_service(
-    fandom: _FakeFandom, tvmaze: _FakeTvmaze, **settings: Any
+    fandom: _FakeFandom,
+    tvmaze: _FakeCast,
+    wikipedia: _FakeWikipedia | None = None,
+    tmdb: _FakeCast | None = None,
+    **settings: Any,
 ) -> CharacterService:
     """Return a service over the fakes.
 
     Args:
         fandom: The fake Fandom.
         tvmaze: The fake TVmaze.
+        wikipedia: The fake Wikipedia. None has no cast lists.
+        tmdb: The fake TMDB. None leaves it out.
         settings: Settings fields to replace.
 
     Returns:
         The service.
     """
     return CharacterService(
+        cast(MediaWikiAdapter, wikipedia or _FakeWikipedia()),
         cast(MediaWikiAdapter, fandom),
         cast(TvmazeAdapter, tvmaze),
+        cast(TmdbAdapter | None, tmdb),
         make_settings(**settings),
     )
 
@@ -148,7 +208,7 @@ def test_one_request_covers_the_cast() -> None:
     """Exact pages are trusted, even when they redirect to another name."""
     pages = {"Saul Goodman": "Jimmy McGill", "Walter White": "Walter White"}
     fandom = _FakeFandom("breakingbad", pages, {})
-    tvmaze = _FakeTvmaze([])
+    tvmaze = _FakeCast([])
     photos = _make_service(fandom, tvmaze).find_photos(
         "Breaking Bad", "series", ["Saul Goodman", "Walter White"]
     )
@@ -168,7 +228,7 @@ def test_only_missing_names_are_searched() -> None:
         "Nobody": ["Skyler White"],
     }
     fandom = _FakeFandom("breakingbad", {"Hank": "Hank Schrader"}, searches)
-    photos = _make_service(fandom, _FakeTvmaze([])).find_photos(
+    photos = _make_service(fandom, _FakeCast([])).find_photos(
         "Breaking Bad", "movie", ["Hank", "Walt", "Jesse", "Nobody"]
     )
     assert photos == {
@@ -198,7 +258,7 @@ def test_wikis_are_tried_in_turn(
 ) -> None:
     """The known wiki goes first, then the title, then without its "The"."""
     fandom = _FakeFandom(wiki, {"Neo": "Neo"}, {})
-    photos = _make_service(fandom, _FakeTvmaze([])).find_photos(
+    photos = _make_service(fandom, _FakeCast([])).find_photos(
         title, "movie", ["Neo"], known
     )
     assert [name for name, _ in fandom.calls] == asked
@@ -206,9 +266,9 @@ def test_wikis_are_tried_in_turn(
 
 
 def test_tvmaze_fills_gaps_for_series_only() -> None:
-    """Names Fandom lacks come from the TVmaze cast. It has no movies."""
+    """Names Fandom lacks in a series come from the TVmaze cast."""
     fandom = _FakeFandom("show", {"Walter White": "Walter White"}, {})
-    tvmaze = _FakeTvmaze(["Jesse Pinkman", "Saul Goodman"])
+    tvmaze = _FakeCast(["Jesse Pinkman", "Saul Goodman"])
     service = _make_service(fandom, tvmaze)
     names = ["Walter White", "Saul", "Nobody"]
 
@@ -218,8 +278,43 @@ def test_tvmaze_fills_gaps_for_series_only() -> None:
     assert tvmaze.calls == ["Show"]
 
 
+_CAST_LIST = "== Cast ==\n* [[Song Kang-ho]] as Kim Ki-taek, the father\n"
+
+
+def test_movie_gaps_are_filled_by_wikipedia_then_tmdb() -> None:
+    """Each source is asked only for the names that the ones before it lack."""
+    fandom = _FakeFandom("parasite", {"Min-hyuk": "Min-hyuk"}, {})
+    wikipedia = _FakeWikipedia(_CAST_LIST)
+    tmdb = _FakeCast(["Kim Ki-taek", "Moon-gwang"], source="tmdb")
+    service = _make_service(fandom, _FakeCast([]), wikipedia, tmdb)
+
+    assert service.find_photos("Parasite", "movie", ["Min-hyuk", "Ki-taek"]) == {
+        "Min-hyuk": "https://img.test/Min-hyuk.jpg",
+        "Ki-taek": "https://img.test/Song Kang-ho.jpg",
+    }
+    assert tmdb.calls == []
+    assert service.find_photos("Parasite", "movie", ["Moon-gwang", "Nobody"]) == {
+        "Moon-gwang": "https://img.test/Moon-gwang.jpg"
+    }
+    assert tmdb.calls == ["Parasite"]
+
+
+def test_animated_movie_gets_no_voice_actors() -> None:
+    """A voice actor's face is not the character's."""
+    page = f"{_CAST_LIST}[[Category:2001 Japanese animated films]]"
+    fandom = _FakeFandom("movie", {}, {})
+    service = _make_service(fandom, _FakeCast([]), _FakeWikipedia(page))
+    assert service.find_photos("Movie", "movie", ["Kim Ki-taek"]) == {}
+
+
+def test_blank_names_get_no_photo() -> None:
+    """A card without a name must not get the first photo of the cast."""
+    service = _make_service(_FakeFandom("show", {}, {}), _FakeCast(["Jesse"]))
+    assert service.find_photos("Show", "series", ["", "?"]) == {}
+
+
 def test_names_past_the_limit_are_dropped() -> None:
     """One request takes only so many names."""
     fandom = _FakeFandom("show", {"A": "A", "B": "B"}, {})
-    service = _make_service(fandom, _FakeTvmaze([]), photo_characters_max=1)
+    service = _make_service(fandom, _FakeCast([]), photo_characters_max=1)
     assert list(service.find_photos("Show", "movie", ["A", "B"])) == ["A"]

@@ -44,6 +44,13 @@ class AddRelation(Block):
     label: str
 
 
+class AddPhotos(Block):
+    """Look up photos for the characters with these ids that have none."""
+
+    type: Literal["add_photos"]
+    ids: list[str]
+
+
 class UpdateCharacter(Block):
     """Change the name or the role of the character with this id."""
 
@@ -88,7 +95,7 @@ GraphBlock = (
 class BlockAnswer(BaseModel):
     """The final answer, in reading order."""
 
-    blocks: list[MessageBlock | GraphBlock]
+    blocks: list[MessageBlock | GraphBlock | AddPhotos]
 
 
 def read_blocks(answer_json: str) -> list[JsonObject]:

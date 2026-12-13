@@ -1,9 +1,11 @@
 """One adapter per API. Each returns the common schema."""
 
-from collections.abc import Mapping
 from dataclasses import dataclass
 
+from pydantic import SecretStr
+
 from src.adapters.mediawiki import MediaWikiAdapter
+from src.adapters.tmdb import TmdbAdapter
 from src.adapters.tvmaze import TvmazeAdapter
 from src.config import Settings
 from src.core.cache import DiskCache
@@ -18,6 +20,8 @@ class Adapters:
     wikipedia: MediaWikiAdapter
     fandom: MediaWikiAdapter
     tvmaze: TvmazeAdapter
+    # None without an access token.
+    tmdb: TmdbAdapter | None
 
 
 def _build_client(
@@ -25,6 +29,7 @@ def _build_client(
     cache: DiskCache,
     source: str,
     error_field: str | None = None,
+    token: SecretStr | None = None,
 ) -> HttpClient:
     """Build one API's client, reading its TTL and rate limit by name.
 
@@ -33,11 +38,14 @@ def _build_client(
         cache: The shared disk cache.
         source: The API's name. Must match its cache_ttl and rate_interval keys.
         error_field: A body field that marks an error sent with HTTP 200.
+        token: The API's access token, if it needs one.
 
     Returns:
         The client.
     """
-    headers: Mapping[str, str] = {"User-Agent": settings.app_user_agent}
+    headers = {"User-Agent": settings.app_user_agent}
+    if token:
+        headers["Authorization"] = f"Bearer {token.get_secret_value()}"
     return HttpClient(
         source=source,
         timeout_s=settings.http_timeout_s,
@@ -66,12 +74,22 @@ def build_adapters(settings: Settings) -> Adapters:
         wikipedia=MediaWikiAdapter(
             _build_client(settings, cache, "wikipedia", error_field="error"),
             settings.wikipedia_api_url,
+            settings.photo_size_px,
         ),
         fandom=MediaWikiAdapter(
             _build_client(settings, cache, "fandom", error_field="error"),
             settings.fandom_api_url,
+            settings.photo_size_px,
         ),
         tvmaze=TvmazeAdapter(
             _build_client(settings, cache, "tvmaze"), settings.tvmaze_base_url
         ),
+        tmdb=TmdbAdapter(
+            _build_client(settings, cache, "tmdb", token=settings.tmdb_access_token),
+            settings.tmdb_api_url,
+            settings.tmdb_image_url,
+            settings.tmdb_animation_genre,
+        )
+        if settings.tmdb_access_token
+        else None,
     )

@@ -44,9 +44,10 @@ export type BoardHistory = {
 
 // One thing the agent does during a run. `doing` describes it until it is done,
 // such as "Reading the plot of Dark", and `done` after, "Read the plot of Dark".
+// The server sends some itself, as `work_step` events, so `kind` can be new.
 export type Step = {
   id: string
-  kind: "thinking" | "plot" | "tool" | "board"
+  kind: string
   status: "active" | "done" | "failed"
   doing: string
   done: string
