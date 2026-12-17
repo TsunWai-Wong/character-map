@@ -74,7 +74,8 @@ export type Removal = { kind: "character" | "group"; name: string }
 // An entry in the chat. Each run has one work log, above the agent's reply. A
 // warning comes from the app.
 export type ChatMessage =
-  | { id: string; role: "user" | "agent" | "warning"; text: string }
+  | { id: string; role: "user"; text: string; files: File[] }
+  | { id: string; role: "agent" | "warning"; text: string }
   | { id: string; role: "work"; steps: Step[] }
 
 // The `context_usage` event after each model call: that call's total tokens

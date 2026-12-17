@@ -59,6 +59,7 @@ function AgentPanel({
   const [title, setTitle] = useState("New chat")
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [draft, setDraft] = useState("")
+  const [files, setFiles] = useState<File[]>([])
   const [minimized, setMinimized] = useState(false)
   // How full the model's context was at its latest call, from 0 to 1.
   const [contextUsed, setContextUsed] = useState(0)
@@ -67,7 +68,7 @@ function AgentPanel({
   const [isPending, startTransition] = useTransition()
 
   function add(
-    role: "user" | "agent" | "warning",
+    role: "agent" | "warning",
     text: string,
     id: string = crypto.randomUUID()
   ) {
@@ -79,8 +80,13 @@ function AgentPanel({
     if (!prompt || isPending) return
 
     setDraft("")
+    setFiles([])
     setMinimized(false)
-    add("user", prompt)
+    // The files only show in the chat: the server can't read them yet.
+    setMessages((current) => [
+      ...current,
+      { id: crypto.randomUUID(), role: "user", text: prompt, files },
+    ])
     agent.addMessage({ id: crypto.randomUUID(), role: "user", content: prompt })
     run({ status: "cancelled" }, thinkingStep())
   }
@@ -285,7 +291,7 @@ function AgentPanel({
                 ))}
             </div>
             {/* Room for the docked message box, which sits over the panel. */}
-            <div className="h-34 shrink-0" />
+            <div className={cn("shrink-0", files.length ? "h-43" : "h-34")} />
           </div>
         </div>
       </aside>
@@ -293,6 +299,8 @@ function AgentPanel({
       <AgentComposer
         draft={draft}
         onDraftChange={setDraft}
+        files={files}
+        onFilesChange={setFiles}
         onSend={() => send(draft)}
         busy={isPending}
         minimized={minimized}
