@@ -75,6 +75,15 @@ chat_title_max_chars = 40
 # Per attempt. The run stays open until the title arrives or fails.
 chat_title_timeout_seconds = 10.0
 
+# Users. The cookie only has to outlive a chat and a day of limits.
+cookie_max_age_seconds = 604800
+# A chat with no activity for this long is dropped.
+session_idle_minutes = 180
+# Model calls a day. The free tier allows 500 a day for each model in the chain.
+daily_model_calls_per_user = 150
+daily_model_calls_per_ip = 450
+daily_model_calls_total = 800
+
 # Models. These are the defaults for each entry of LLM_CHAIN.
 llm_max_attempts = 3
 llm_timeout_seconds = 60.0

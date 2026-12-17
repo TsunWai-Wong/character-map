@@ -75,5 +75,8 @@ def make_settings(**overrides: Any) -> Settings:
         sandbox_proxy_url="http://sandbox-proxy.test:3128",
         sandbox_image="sandbox-test",
         cors_origins=["http://web.test"],
+        cookie_secret="test-secret",
+        # TestClient sends a Secure cookie back only over HTTPS.
+        cookie_secure=False,
         **overrides,
     )

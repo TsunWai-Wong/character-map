@@ -92,6 +92,10 @@ class Settings(BaseSettings):
     # From .env: the web app origins that may call the API from a browser
     cors_origins: list[str]
 
+    # From .env: the cookie that gives each browser its user id
+    cookie_secret: SecretStr
+    cookie_secure: bool
+
     # From config.toml
     http_timeout_s: PositiveFloat
     http_retries: NonNegativeInt
@@ -141,6 +145,13 @@ class Settings(BaseSettings):
     # From config.toml: chat titles
     chat_title_max_chars: PositiveInt
     chat_title_timeout_seconds: PositiveFloat
+
+    # From config.toml: users and model use
+    cookie_max_age_seconds: PositiveInt
+    session_idle_minutes: PositiveInt
+    daily_model_calls_per_user: PositiveInt
+    daily_model_calls_per_ip: PositiveInt
+    daily_model_calls_total: PositiveInt
 
     # From config.toml: guardrails
     guard_injection_threshold: Probability

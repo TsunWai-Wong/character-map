@@ -1,6 +1,7 @@
 """Tests that the server streams runs and keeps each chat's session."""
 
 import json
+import time
 from collections.abc import Callable, Iterator
 from typing import Any
 
@@ -24,6 +25,7 @@ from src.config import Settings
 from src.main import build_agent
 from src.server import ChatTitle, create_app
 from src.services.characters import CharacterService
+from src.user_cookie import make_user
 from tests.fakes import make_settings, script_model, write_answer
 
 
@@ -108,8 +110,8 @@ def _stream_run(client: TestClient, **extra: Any) -> list[dict[str, Any]]:
     ]
 
 
-def test_agent_keeps_one_session_per_thread(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Runs on the same thread share its session; another thread gets its own."""
+def _record_sessions(monkeypatch: pytest.MonkeyPatch) -> list[EventStore]:
+    """Answer every run with "done", and return the log of each run's session."""
     seen: list[EventStore] = []
 
     def run_loop(self: Agent, question: str, *, state: RunState, emit: Emit) -> str:
@@ -117,6 +119,12 @@ def test_agent_keeps_one_session_per_thread(monkeypatch: pytest.MonkeyPatch) -> 
         return "done"
 
     monkeypatch.setattr(Agent, "run_loop", run_loop)
+    return seen
+
+
+def test_agent_keeps_one_session_per_thread(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Runs on the same thread share its session; another thread gets its own."""
+    seen = _record_sessions(monkeypatch)
     client = _make_client(make_settings())
 
     client.post("/agent", json=_run_input())
@@ -125,6 +133,85 @@ def test_agent_keeps_one_session_per_thread(monkeypatch: pytest.MonkeyPatch) -> 
 
     assert seen[0] is seen[1]
     assert seen[2] is not seen[0]
+
+
+def test_other_user_gets_a_new_chat(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Another browser that sends the same thread id cannot continue the chat."""
+    seen = _record_sessions(monkeypatch)
+    client = _make_client(make_settings())
+    other = TestClient(client.app)
+
+    client.post("/agent", json=_run_input())
+    other.post("/agent", json=_run_input())
+
+    assert seen[1] is not seen[0]
+
+
+def test_changed_cookie_gets_a_new_user(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A changed cookie is replaced by a new one, and its chat starts over."""
+    seen = _record_sessions(monkeypatch)
+    client = _make_client(make_settings())
+
+    first = client.post("/agent", json=_run_input()).cookies["user"]
+    changed = f"x{first}"
+    second = client.post(
+        "/agent", json=_run_input(), headers={"Cookie": f"user={changed}"}
+    ).cookies["user"]
+
+    assert second.split(".")[0] not in (first.split(".")[0], changed.split(".")[0])
+    assert seen[1] is not seen[0]
+
+
+def test_idle_chat_starts_over(
+    monkeypatch: pytest.MonkeyPatch, title_calls: list[str]
+) -> None:
+    """A chat idle too long gets a new session and says so, and keeps its title."""
+    seen = _record_sessions(monkeypatch)
+    client = _serve_scripted_agent(
+        monkeypatch, lambda messages: ChatResponse(text="done"), session_idle_minutes=1
+    )
+    messages = [
+        *_run_input()["messages"],
+        {"id": "a1", "role": "assistant", "content": "Jonas and Martha."},
+        {"id": "m2", "role": "user", "content": "And Claudia?"},
+    ]
+
+    def list_custom(events: list[dict[str, Any]]) -> list[str]:
+        return [event["name"] for event in events if event["type"] == "CUSTOM"]
+
+    _stream_run(client)
+    soon = _stream_run(client, messages=messages)
+    now = time.time()
+    monkeypatch.setattr(time, "time", lambda: now + 120)
+    later = _stream_run(client, messages=messages)
+
+    assert list_custom(soon) == []
+    assert list_custom(later) == ["chat_expired"]
+    assert later[-1]["type"] == "RUN_FINISHED"
+    assert seen[1] is seen[0]
+    assert seen[2] is not seen[0]
+    assert title_calls == ["Who is in Dark?"]
+
+
+def test_run_past_daily_limit_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Past a user's limit, a run calls no model and says the app is busy."""
+    calls: list[int] = []
+
+    def reply(messages: list[Message]) -> ChatResponse:
+        calls.append(len(messages))
+        return ChatResponse(text="done")
+
+    client = _serve_scripted_agent(monkeypatch, reply, daily_model_calls_per_user=1)
+    other = TestClient(client.app)
+
+    _stream_run(client)
+    made = len(calls)
+    refused = _stream_run(client)
+
+    assert [event["type"] for event in refused] == ["RUN_STARTED", "RUN_ERROR"]
+    assert refused[-1]["code"] == "busy"
+    assert len(calls) == made
+    assert _stream_run(other)[-1]["type"] == "RUN_FINISHED"
 
 
 def test_agent_streams_run_in_order(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -733,6 +820,22 @@ def test_agent_ends_with_run_error_when_no_model_answers(
     assert events[-1]["code"] == "all_models_failed"
 
 
+def test_rate_limited_models_say_so(monkeypatch: pytest.MonkeyPatch) -> None:
+    """When the models are at their usage limit, the run says so."""
+
+    class RateLimitError(Exception):
+        """Stands in for a provider's 429."""
+
+    def reply(messages: list[Message]) -> ChatResponse:
+        raise RateLimitError("quota exceeded")
+
+    events = _stream_run(_serve_scripted_agent(monkeypatch, reply))
+
+    assert events[-1]["type"] == "RUN_ERROR"
+    assert events[-1]["code"] == "rate_limited"
+    assert "usage limit" in events[-1]["message"]
+
+
 def test_agent_refuses_second_run_in_running_chat(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -745,7 +848,11 @@ def test_agent_refuses_second_run_in_running_chat(
         return "done"
 
     monkeypatch.setattr(Agent, "run_loop", run_loop)
-    client = _make_client(make_settings())
+    settings = make_settings()
+    client = _make_client(settings)
+    # TestClient keeps a new cookie only once the run's stream ends.
+    _, cookie = make_user(settings.cookie_secret.get_secret_value())
+    client.cookies.set("user", cookie)
 
     first = client.post("/agent", json=_run_input())
     after_run = client.post("/agent", json=_run_input())

@@ -2,11 +2,13 @@
 
 import logging
 import threading
+import time
 from collections.abc import Callable, Iterator, Mapping
 from queue import Queue
 
 from ag_ui.core import (
     PROTOCOL_VERSION,
+    AssistantMessage,
     BaseEvent,
     CustomEvent,
     Interrupt,
@@ -20,7 +22,7 @@ from ag_ui.core import (
     UserMessage,
 )
 from ag_ui.encoder import EventEncoder
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
@@ -30,14 +32,16 @@ from agent.event_store import AGENT_MESSAGE, INJECTED_MESSAGE, RunState
 from agent.llm_service import LLMService
 from agent.monitoring import setup_tracing
 from agent.prompts import PromptRegistry
-from agent.providers import AllModelsFailed
+from agent.providers import AllModelsFailed, ErrorClass, classify_error
 from agent.session import Session
 from gen_ui.graph import Character, Edit, GraphState, Group, describe_edits
 from gen_ui.stream import UiStream
 from src.config import NonBlankStr, Settings
+from src.daily_limits import DailyLimits
 from src.main import build_agent
 from src.services import build_services
 from src.services.characters import CharacterService
+from src.user_cookie import make_user, read_user
 
 logger = logging.getLogger(__name__)
 
@@ -51,7 +55,8 @@ class ChatTitle(BaseModel):
 def create_app(agent: Agent, settings: Settings) -> FastAPI:
     """Build the app around an agent.
 
-    Sessions live in memory, so they end when the server stops.
+    Sessions live in memory, so they end when the server stops or the chat is
+    idle too long.
 
     Args:
         agent: The agent that answers each message.
@@ -64,59 +69,152 @@ def create_app(agent: Agent, settings: Settings) -> FastAPI:
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,
+        allow_credentials=True,
         allow_methods=["POST"],
         allow_headers=["*"],
     )
     photos = build_services(settings).characters
-    sessions: dict[str, Session] = {}
-    running_chats: set[str] = set()
+    secret = settings.cookie_secret.get_secret_value()
+    sessions: dict[tuple[str, str], Session] = {}
+    running_chats: set[tuple[str, str]] = set()
+    limits = DailyLimits(
+        settings.daily_model_calls_per_user,
+        settings.daily_model_calls_per_ip,
+        settings.daily_model_calls_total,
+    )
     lock = threading.Lock()
 
     @app.post("/agent")
-    def run_agent(run: RunAgentInput) -> StreamingResponse:
+    def run_agent(run: RunAgentInput, request: Request) -> StreamingResponse:
         """Run the agent on the chat's last user message, streamed as AG-UI events.
 
-        The thread id is the session id. One run per chat at a time.
+        The user cookie and the thread id pick the session. One run per chat at
+        a time.
         """
+        user_id = read_user(request.cookies.get("user"), secret)
+        cookie = None
+        if user_id is None:
+            user_id, cookie = make_user(secret)
+        ip = request.client.host if request.client else ""
+        chat = (user_id, run.thread_id)
         question = _read_question(run)
         if not question:
             raise HTTPException(status_code=422, detail="No user message to answer.")
+
+        events: Queue[BaseEvent | None] = Queue()
         with lock:
-            if run.thread_id in running_chats:
+            _drop_idle(sessions, running_chats, settings.session_idle_minutes * 60)
+            if chat in running_chats:
                 raise HTTPException(
                     status_code=409, detail="This chat already has a run going."
                 )
-            running_chats.add(run.thread_id)
-            is_new = run.thread_id not in sessions
-            session = sessions.setdefault(run.thread_id, Session(id=run.thread_id))
+            if limits.is_over(user_id, ip):
+                events.put(
+                    RunStartedEvent(
+                        thread_id=run.thread_id,
+                        run_id=run.run_id,
+                        protocol_version=PROTOCOL_VERSION,
+                    )
+                )
+                events.put(
+                    RunErrorEvent(
+                        message="The app is busy. Try again later.", code="busy"
+                    )
+                )
+                events.put(None)
+                return _send_events(events, cookie, settings)
+            running_chats.add(chat)
+            is_new = chat not in sessions
+            session = sessions.setdefault(
+                chat, Session(id=run.thread_id, user_id=user_id)
+            )
 
-        events: Queue[BaseEvent | None] = Queue()
+        # Only the server writes answers, so one here means it forgot the chat.
+        expired = is_new and any(isinstance(m, AssistantMessage) for m in run.messages)
+        calls_before = session.event_store.count_events("model_call")
         naming = (
             threading.Thread(
                 target=_name_chat,
                 args=(agent.llm, session, question, settings, events.put),
                 daemon=True,
             )
-            if is_new
+            if is_new and not expired
             else None
         )
 
         def drive_run() -> None:
             """Run to the end, even if the client stops listening."""
             try:
-                _stream_run(agent, photos, session, run, question, events.put, naming)
+                _stream_run(
+                    agent, photos, session, run, question, expired, events.put, naming
+                )
             finally:
+                calls = session.event_store.count_events("model_call") - calls_before
+                if naming:
+                    # The title call is not on the log.
+                    calls += 1
                 with lock:
-                    running_chats.discard(run.thread_id)
+                    running_chats.discard(chat)
+                    limits.add_calls(user_id, ip, calls)
                 events.put(None)
 
         threading.Thread(target=drive_run, daemon=True).start()
-        encoder = EventEncoder()
-        return StreamingResponse(
-            _encode_events(events, encoder), media_type=encoder.get_content_type()
-        )
+        return _send_events(events, cookie, settings)
 
     return app
+
+
+def _drop_idle(
+    sessions: dict[tuple[str, str], Session],
+    running_chats: set[tuple[str, str]],
+    idle_seconds: float,
+) -> None:
+    """Forget the chats with no activity for longer than idle_seconds.
+
+    A chat with a run going is skipped, as its log may be changing.
+
+    Args:
+        sessions: The sessions, by user id and thread id.
+        running_chats: The chats with a run going.
+        idle_seconds: How long a chat may stay idle.
+    """
+    oldest = time.time() - idle_seconds
+    idle = [
+        chat
+        for chat, session in sessions.items()
+        if chat not in running_chats and session.updated_at < oldest
+    ]
+    for chat in idle:
+        del sessions[chat]
+
+
+def _send_events(
+    events: Queue[BaseEvent | None], cookie: str | None, settings: Settings
+) -> StreamingResponse:
+    """Stream the events, and set the user cookie if it is new.
+
+    Args:
+        events: The run's events. None marks the end.
+        cookie: The new user's cookie value, or None to keep the one sent.
+        settings: Application settings.
+
+    Returns:
+        The response.
+    """
+    encoder = EventEncoder()
+    response = StreamingResponse(
+        _encode_events(events, encoder), media_type=encoder.get_content_type()
+    )
+    if cookie:
+        response.set_cookie(
+            "user",
+            cookie,
+            max_age=settings.cookie_max_age_seconds,
+            secure=settings.cookie_secure,
+            httponly=True,
+            samesite="lax",
+        )
+    return response
 
 
 def _read_question(run: RunAgentInput) -> str:
@@ -179,6 +277,7 @@ def _stream_run(
     session: Session,
     run: RunAgentInput,
     question: str,
+    expired: bool,
     emit: Callable[[BaseEvent], None],
     naming: threading.Thread | None,
 ) -> None:
@@ -190,6 +289,7 @@ def _stream_run(
         session: The chat's session.
         run: The run's input.
         question: The user's message.
+        expired: The server forgot the chat's earlier messages.
         emit: Receives each event.
         naming: Titles the chat alongside the run. None keeps its title.
     """
@@ -200,6 +300,8 @@ def _stream_run(
             protocol_version=PROTOCOL_VERSION,
         )
     )
+    if expired:
+        emit(CustomEvent(name="chat_expired", value=True))
     if naming:
         naming.start()
 
@@ -217,7 +319,14 @@ def _stream_run(
                 outcome=_build_interrupt(state, graph),
             )
     except AllModelsFailed as error:
-        end = RunErrorEvent(message=str(error), code="all_models_failed")
+        if any(classify_error(e) is ErrorClass.RATE_LIMITED for _, e in error.failures):
+            end = RunErrorEvent(
+                message="The model has reached its usage limit. Try again in a "
+                "minute, or tomorrow if this keeps happening.",
+                code="rate_limited",
+            )
+        else:
+            end = RunErrorEvent(message=str(error), code="all_models_failed")
     except Exception:
         logger.exception("Run %s in chat %s failed", run.run_id, run.thread_id)
         end = RunErrorEvent(message="The agent failed. Try again.")

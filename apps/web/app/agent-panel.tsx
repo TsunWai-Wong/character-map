@@ -34,6 +34,8 @@ import { useArrangeBoard } from "./use-arrange-board"
 // POST /agent in apps/api/src/server.py.
 const AGENT_URL = `${process.env.NEXT_PUBLIC_AGENT_API_URL}/agent`
 const FAILED = "The agent couldn't answer. Try again."
+const EXPIRED =
+  "This chat was idle too long, so the agent no longer remembers its earlier messages. The board is unchanged."
 
 // The chat panel on the right. Its top bar can minimize it: the panel shrinks
 // into its corner, leaving just the toggle, while the message box floats to the
@@ -45,8 +47,15 @@ function AgentPanel({
   suggestedQueries: string[]
   historyRef: RefObject<BoardHistory>
 }) {
-  // One agent per chat. Its thread id is the chat's session on the server.
-  const [agent] = useState(() => new HttpAgent({ url: AGENT_URL }))
+  // One agent per chat. Its thread id and the browser's cookie pick the chat's
+  // session on the server.
+  const [agent] = useState(
+    () =>
+      new HttpAgent({
+        url: AGENT_URL,
+        fetch: (url, init) => fetch(url, { ...init, credentials: "include" }),
+      })
+  )
   const flow = useReactFlow<CharacterNodeType>()
   const arrangeBoard = useArrangeBoard()
   const { groups, setSaved } = use(GroupsContext)
@@ -189,6 +198,7 @@ function AgentPanel({
             onCustomEvent: ({ event }) => {
               if (event.name === "chat_title") setTitle(event.value as string)
               if (event.name === "work_step") show(event.value as Step)
+              if (event.name === "chat_expired") add("warning", EXPIRED)
               if (event.name !== "context_usage") return
               const usage = event.value as ContextUsage
               setContextUsed(usage.used / usage.window)
@@ -204,7 +214,15 @@ function AgentPanel({
             onRunFinishedEvent: () => {
               outcome = "done"
             },
-            onRunErrorEvent: () => add("agent", FAILED),
+            // The server explains a daily limit, or models at their usage
+            // limit. Other errors are not for the user.
+            onRunErrorEvent: ({ event }) =>
+              add(
+                "agent",
+                event.code === "busy" || event.code === "rate_limited"
+                  ? event.message
+                  : FAILED
+              ),
           }
         )
       } catch {
