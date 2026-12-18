@@ -62,7 +62,7 @@ function FileChip({
           {file.name}
         </span>
       </span>
-      <span className="shrink-0 text-[11px] text-am-secondary-label">
+      <span className="shrink-0 text-[10px] text-am-secondary-label">
         {size}
       </span>
       {onRemove && (
@@ -71,7 +71,7 @@ function FileChip({
           size="icon-xs"
           aria-label={`Remove ${file.name}`}
           onClick={onRemove}
-          className="-mr-1.5"
+          className="-mr-1.5 -ml-1.5"
         >
           <X />
         </Button>
