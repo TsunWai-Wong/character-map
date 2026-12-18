@@ -8,11 +8,18 @@ from agent.providers import ChatResponse, Message, ToolCall
 from src.main import build_agent, main
 from tests.fakes import make_settings, script_model
 
-MIDDLEWARE = ("StepBudget", "TieredApproval", "ToolResultSanitizer", "ContextBudget")
+MIDDLEWARE = (
+    "StepBudget",
+    "TieredApproval",
+    "ToolResultSanitizer",
+    "ContextBudget",
+    "DocumentReader",
+)
 
 
 def test_build_agent_composes_tools_and_middleware() -> None:
-    """The tool and the four guards register; the input guard needs a decider."""
+    """The tools, the four guards and the reader register; the input guard needs
+    a decider, and the reader comes after it."""
     agent = build_agent(make_settings())
     assert set(agent.tools.tools) == {"find_plot", "read_document", "search_document"}
     stack = agent.middleware.describe_stack()
@@ -20,7 +27,8 @@ def test_build_agent_composes_tools_and_middleware() -> None:
     assert "InputGuard" not in stack
 
     guarded = build_agent(make_settings(decider_url="https://decider.test"))
-    assert "InputGuard" in guarded.middleware.describe_stack()
+    stack = guarded.middleware.describe_stack()
+    assert stack.index("InputGuard") < stack.index("DocumentReader")
 
 
 def test_run_loop_sends_tool_result_back(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -7,11 +7,16 @@ from typing import Any
 import pytest
 from pypdf import PdfWriter
 
+from src.config import TokenFactors
 from src.services.document_text import (
     DocumentError,
     _drop_margins,
+    check_size,
     count_words,
+    estimate_tokens,
     extract_text,
+    number_lines,
+    split_lines,
 )
 from tests.fakes import make_settings
 
@@ -200,3 +205,84 @@ def test_words_count_each_chinese_character() -> None:
     """Spaces split words, and Chinese has none."""
     assert count_words("Hello there, world.") == 3
     assert count_words("他走了 then he came back") == 7
+
+
+def test_tokens_are_estimated_by_script_and_line() -> None:
+    """Each script has its own cost a character, and each line costs its number."""
+    factors = TokenFactors(latin=0.25, dense=0.9, other=0.5, line=6)
+    lines = ["a" * 40, "я" * 40, "你" * 40, "한" * 40, "ก" * 40, "。" * 40]
+
+    # Latin 10, Cyrillic 10, Chinese 36, Korean 36, Thai 20, punctuation 36,
+    # and six lines at 6.
+    assert estimate_tokens(lines, factors) == 10 + 10 + 36 + 36 + 20 + 36 + 36
+    assert estimate_tokens([], factors) == 0
+
+
+def _count_never(text: str) -> int:
+    """Fail if a model is asked to count."""
+    raise AssertionError("The estimate should have decided.")
+
+
+def test_lines_are_numbered_for_the_reader() -> None:
+    """Each line follows its number, from 1."""
+    assert number_lines(["One.", "Two."]) == "1| One.\n2| Two."
+
+
+def test_size_is_decided_by_the_estimate_away_from_the_limit() -> None:
+    """The same length passes in English and not in Chinese, and nothing counts."""
+    settings = make_settings(document_max_tokens=1000)
+    english = ["word " * 600]
+    chinese = ["字" * 3000]
+
+    check_size(english, settings, _count_never)
+    with pytest.raises(DocumentError) as error:
+        check_size(chinese, settings, _count_never)
+
+    assert str(error.value) == (
+        "This document is too long: about 3,000 tokens; the limit is 1,000."
+    )
+
+
+def test_size_near_the_limit_is_counted() -> None:
+    """The count decides on either side, and is of the lines as the reader gets them."""
+    settings = make_settings(document_max_tokens=10000)
+    lines = ["a" * 44000]  # An estimate of 11,006: over, but within the band.
+    asked: list[str] = []
+
+    def count(text: str) -> int:
+        asked.append(text)
+        return 9000
+
+    check_size(lines, settings, count)
+
+    assert asked == [number_lines(lines)]
+    with pytest.raises(DocumentError) as error:
+        check_size(lines, settings, lambda text: 12000)
+    assert str(error.value) == (
+        "This document is too long: about 12,000 tokens; the limit is 10,000."
+    )
+
+
+def test_size_falls_back_to_the_estimate_when_nothing_counts() -> None:
+    """With no count, the estimate decides, even near the limit."""
+    settings = make_settings(document_max_tokens=10000)
+
+    with pytest.raises(DocumentError):
+        check_size(["a" * 44000], settings, lambda text: None)
+    check_size(["a" * 36000], settings, lambda text: None)
+
+
+def test_lines_are_numbered_from_any_start() -> None:
+    """A part keeps the numbers its lines have in the whole document."""
+    assert number_lines(["Three.", "Four."], 3) == "3| Three.\n4| Four."
+
+
+def test_document_is_cut_into_parts_between_lines() -> None:
+    """Parts hold about the most tokens, and a line over it is a part of its own."""
+    factors = TokenFactors(latin=0.25, dense=0.9, other=0.45, line=6)
+    line = "a" * 40  # 16 tokens.
+
+    assert split_lines([], factors, 40) == []
+    assert split_lines([line] * 5, factors, 1000) == [(0, 5)]
+    assert split_lines([line] * 5, factors, 40) == [(0, 2), (2, 4), (4, 5)]
+    assert split_lines([line, "b" * 400, line], factors, 40) == [(0, 1), (1, 2), (2, 3)]

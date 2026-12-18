@@ -1,6 +1,11 @@
 """Tests that graph blocks reach the panel as they finish streaming."""
 
-from ag_ui.core import BaseEvent, StateDeltaEvent, TextMessageContentEvent
+from ag_ui.core import (
+    BaseEvent,
+    CustomEvent,
+    StateDeltaEvent,
+    TextMessageContentEvent,
+)
 
 from agent.agent import ModelCallStarted
 from agent.event_store import RunState
@@ -140,3 +145,24 @@ def test_blocks_change_the_graph_on_the_board() -> None:
     assert sent == ["add /characters/jesse", "add /relations/partner"]
     [relation] = graph.relations.values()
     assert relation.source == "w1"
+
+
+def test_step_is_active_done_or_failed() -> None:
+    """A step is active until it has a done text, or it is marked failed."""
+    events: list[BaseEvent] = []
+    stream = UiStream(
+        events.append,
+        build_agent(make_settings()),
+        RunState.begin_run("Who is in it?"),
+        GraphState(),
+    )
+
+    stream.send_step("document", "Reading a.txt")
+    stream.send_step("document", "Reading a.txt", "Read a.txt")
+    stream.send_step("document", "Reading a.txt", failed=True)
+
+    assert [
+        (event.value["status"], event.value["done"])
+        for event in events
+        if isinstance(event, CustomEvent)
+    ] == [("active", ""), ("done", "Read a.txt"), ("failed", "")]

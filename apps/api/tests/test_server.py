@@ -22,6 +22,7 @@ from agent.providers import (
     ChatResponse,
     GeminiProvider,
     Message,
+    ProviderUnavailable,
     ToolCall,
 )
 from src.config import Settings
@@ -880,14 +881,21 @@ def _upload(
 def test_attached_document_is_noted_and_read(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """The model is told of the file, and its tool reads the file's lines."""
+    """The model is told of the file, and its tool reads the file's lines.
+
+    The reader makes the first call, so the main agent's calls are the others.
+    """
     name = "Café – notes.txt"
     read = ToolCall(
         id="call-1",
         name="read_document",
         arguments={"document": name, "start_line": 1, "end_line": 2},
     )
-    replies = [ChatResponse(tool_calls=[read]), ChatResponse(text="Done.")]
+    replies = [
+        ChatResponse(text="Notes."),
+        ChatResponse(tool_calls=[read]),
+        ChatResponse(text="Done."),
+    ]
     seen: list[list[Message]] = []
 
     def reply(messages: list[Message]) -> ChatResponse:
@@ -905,14 +913,9 @@ def test_attached_document_is_noted_and_read(
         "name": name,
         "lines": 2,
         "words": 6,
-        "tokens": 7,
     }
-    assert seen[0][0].text == (
-        f"[Attached]\n- `{name}`: 2 lines, about 6 words\n"
-        "Use search_document and read_document to find what the user asks in "
-        "these documents, not find_plot. Give the line numbers you read."
-    )
-    result = seen[1][-1].tool_result
+    assert seen[1][0].text == f"[Attached]\n- `{name}`: 2 lines, about 6 words"
+    result = seen[2][-1].tool_result
     assert result is not None
     assert "1| It was dark.\n2| Then light came." in result.output
 
@@ -1025,3 +1028,128 @@ def test_removed_document_is_deleted_for_its_user_only(tmp_path: Path) -> None:
     assert len(list(tmp_path.glob("*/*/"))) == 2
     assert client.delete(path).status_code == 204
     assert len(list(tmp_path.glob("*/*/"))) == 1
+
+
+def test_reading_a_document_shows_as_a_step(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The panel sees the reading begin, then end, before the agent's first call."""
+    client = _serve_scripted_agent(
+        monkeypatch,
+        lambda messages: ChatResponse(text="Notes."),
+        documents_dir=tmp_path,
+    )
+    document = _upload(client).json()["id"]
+
+    events = _stream_run(client, forwardedProps={"documents": [document]})
+
+    steps = [event for event in events if event.get("name") == "work_step"]
+    assert [(step["value"]["status"], step["value"]["kind"]) for step in steps] == [
+        ("active", "document"),
+        ("done", "document"),
+    ]
+    assert steps[0]["value"]["doing"] == "Reading novel.txt"
+    assert steps[1]["value"]["done"] == "Read novel.txt"
+    assert events.index(steps[1]) < next(
+        i for i, event in enumerate(events) if event["type"] == "STEP_STARTED"
+    )
+
+
+def test_unreadable_document_ends_the_run_with_its_reason(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A document the reader cannot read fails its step, and the agent says so."""
+
+    def reply(messages: list[Message]) -> ChatResponse:
+        raise ProviderUnavailable("down")
+
+    client = _serve_scripted_agent(monkeypatch, reply, documents_dir=tmp_path)
+    document = _upload(client).json()["id"]
+
+    events = _stream_run(client, forwardedProps={"documents": [document]})
+
+    steps = [
+        event["value"]["status"] for event in events if event.get("name") == "work_step"
+    ]
+    text = "".join(e["delta"] for e in events if e["type"] == "TEXT_MESSAGE_CONTENT")
+    assert steps == ["active", "failed"]
+    assert text == "Couldn't read novel.txt. Send your message again in a minute."
+    assert events[-1]["type"] == "RUN_FINISHED"
+
+
+def test_upload_over_the_token_limit_is_refused(tmp_path: Path) -> None:
+    """A document the reader could not take in one call says so, and is not saved."""
+    client = _make_client(
+        make_settings(documents_dir=tmp_path, document_max_tokens=1000)
+    )
+
+    refused = client.post(
+        "/documents",
+        params={"thread_id": "chat-1"},
+        headers={"X-File-Name": "long.txt"},
+        content=b"a" * 6000,
+    )
+
+    assert refused.status_code == 422
+    assert refused.json()["detail"] == (
+        "This document is too long: about 2,000 tokens; the limit is 1,000."
+    )
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_reply_that_breaks_partway_says_so(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A model that fails after its first chunk ends the run with reply_broken."""
+
+    def stream_chat(
+        self: GeminiProvider, *args: object, **kwargs: object
+    ) -> Iterator[ChatChunk | ChatResponse]:
+        yield ChatChunk(text='{"blocks": [')
+        raise ProviderUnavailable("down")
+
+    client = _serve_scripted_agent(monkeypatch, lambda messages: ChatResponse())
+    monkeypatch.setattr(GeminiProvider, "stream_chat", stream_chat)
+
+    events = _stream_run(client)
+
+    assert events[-1]["type"] == "RUN_ERROR"
+    assert events[-1]["code"] == "reply_broken"
+    assert "Undo its changes" in events[-1]["message"]
+
+
+def test_upload_near_the_token_limit_is_counted_by_the_model(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The estimate is over the limit, but within its band, so the count decides."""
+    counts = [900, 2400]
+    asked: list[str] = []
+
+    def count_tokens(self: GeminiProvider, text: str, *, model: str | None) -> int:
+        asked.append(text)
+        return counts.pop(0)
+
+    monkeypatch.setattr(GeminiProvider, "count_tokens", count_tokens)
+    client = _make_client(
+        make_settings(
+            documents_dir=tmp_path,
+            document_max_tokens=1000,
+            gemini_api_key="test-key",
+            llm_chain=[{"provider": "gemini", "model": "gemini-test"}],
+        )
+    )
+
+    def upload() -> httpx2.Response:
+        return client.post(
+            "/documents",
+            params={"thread_id": "chat-1"},
+            headers={"X-File-Name": "long.txt"},
+            content=b"a" * 4400,
+        )
+
+    accepted, refused = upload(), upload()
+
+    assert accepted.status_code == 200
+    assert refused.status_code == 422
+    assert refused.json()["detail"] == (
+        "This document is too long: about 2,000 tokens; the limit is 1,000."
+    )
+    assert asked == ["1| " + "a" * 4400] * 2

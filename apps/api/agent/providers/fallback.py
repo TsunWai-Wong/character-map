@@ -34,6 +34,10 @@ class AllModelsFailed(Exception):
         super().__init__(f"all {len(failures)} model calls failed — {trail}")
 
 
+class ReplyBroken(Exception):
+    """A model failed after it began to reply. The chain cannot retry it."""
+
+
 class ModelChoice(BaseModel):
     """One provider-and-model pair, with the settings for calling it."""
 

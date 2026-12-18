@@ -298,12 +298,14 @@ function AgentPanel({
             onRunFinishedEvent: () => {
               outcome = "done"
             },
-            // The server explains a daily limit, or models at their usage
-            // limit. Other errors are not for the user.
+            // The server explains a daily limit, models at their usage limit,
+            // or a reply that broke. Other errors are not for the user.
             onRunErrorEvent: ({ event }) =>
               add(
                 "agent",
-                event.code === "busy" || event.code === "rate_limited"
+                event.code === "busy" ||
+                  event.code === "rate_limited" ||
+                  event.code === "reply_broken"
                   ? event.message
                   : FAILED
               ),

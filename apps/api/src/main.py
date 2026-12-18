@@ -18,11 +18,13 @@ from agent.monitoring import setup_tracing
 from agent.prompts import PromptRegistry
 from agent.providers import AllModelsFailed
 from agent.session import Session
+from agent.subagents import SubAgentRegistry
 from agent.tool_registry import ToolRegistry
 from gen_ui.blocks import BlockAnswer, read_text
 from gen_ui.graph import GraphState
 from gen_ui.stream import UiStream
 from src.config import Settings
+from src.document_reader import DocumentReader
 from src.services import build_services
 from src.tools import register_all
 
@@ -30,7 +32,8 @@ from src.tools import register_all
 def build_agent(settings: Settings) -> Agent:
     """Build the agent that maps a movie's or series' characters.
 
-    The input guard joins only when a decider is configured.
+    The input guard joins only when a decider is configured. The document
+    reader comes after it, so a refused message is never read.
 
     Args:
         settings: Application settings.
@@ -41,7 +44,8 @@ def build_agent(settings: Settings) -> Agent:
     prompts = PromptRegistry(settings.prompts_dir)
     llm = LLMService(settings)
     tools = ToolRegistry()
-    register_all(tools, build_services(settings), settings)
+    services = build_services(settings)
+    register_all(tools, services, settings)
 
     middleware = (
         MiddlewareRegistry()
@@ -53,6 +57,20 @@ def build_agent(settings: Settings) -> Agent:
     if settings.decider_url:
         guard = InputGuard(settings, build_decider(settings), llm, prompts)
         middleware.register_middleware(guard, cost=2)
+
+    # The reader has no tools: each step would send a whole part again.
+    reader = "document_reader"
+    reader_prompt = prompts.get_prompt(
+        reader, max_words=str(settings.document_summary_max_words)
+    )
+    subagents = SubAgentRegistry(settings).register_agent(
+        reader,
+        lambda: Agent(settings, ToolRegistry(), llm, reader_prompt),
+        max_steps=settings.document_reader_max_steps,
+    )
+    middleware.register_middleware(
+        DocumentReader(settings, subagents, reader, services.documents), cost=2
+    )
 
     return Agent(
         settings,

@@ -96,6 +96,25 @@ cleanup_interval_seconds = 600.0
 # apps/web/app/attach-menu.tsx.
 document_types = [".txt", ".md", ".epub", ".pdf"]
 document_max_bytes = 20000000
+# The most a document may have in all. One reader call takes one part of it.
+document_max_tokens = 600000
+# The size of a part. The free tier allows 250K input tokens a minute, and the
+# estimate may be a third low, so a part leaves room for that, for the
+# instruction and for the notes.
+document_chunk_tokens = 150000
+# The least time from the end of a reader call to the start of the next. 0 on a
+# paid tier.
+document_chunk_interval_seconds = 60.0
+# Tokens for each character of a script, and for each line (its number). latin is
+# ASCII, Latin, Greek, Cyrillic and Devanagari. dense is Chinese, Japanese and
+# Korean. other is the rest, such as Arabic and Thai. Against Gemini's counts of
+# 11 languages, the estimate was 0.9 to 1.3 of the real number.
+document_token_factors = { latin = 0.25, dense = 0.9, other = 0.45, line = 6 }
+# The estimate divided by Gemini's count was 0.95 at its lowest and 1.32 at its
+# highest. A document whose estimate is within that range of the limit may be on
+# either side of it, so Gemini counts it. Others are decided by the estimate.
+document_estimate_low = 0.95
+document_estimate_high = 1.32
 # Text that is not UTF-8 is decoded as the best fit of these.
 document_encodings = ["utf_16", "cp1252", "big5", "gb18030", "cp932", "euc_kr"]
 # A longer paragraph is split at sentence ends. A novel has few this long.
@@ -103,6 +122,11 @@ document_paragraph_max_chars = 3000
 document_search_hits_max = 25
 # How much of a line search_document shows around its match.
 document_search_context_chars = 150
+# The notes a reader writes on a document, or on one part of it. A long document
+# has the notes of every part, and they go on every model call.
+document_summary_max_words = 1500
+# A second step would send the whole part again.
+document_reader_max_steps = 1
 # Stops a small EPUB that unzips to gigabytes.
 epub_max_unzipped_bytes = 100000000
 # A PDF with less text a page is taken for a scan.
@@ -116,7 +140,9 @@ pdf_margin_min_share = 0.5
 llm_max_attempts = 3
 llm_timeout_seconds = 60.0
 # Input tokens that trigger summarizing older runs, with the threshold below.
-llm_token_budget = 128000
+# The free tier allows 250K input tokens a minute for each model. Three calls
+# at 80% of 96,000 stay under it.
+llm_token_budget = 96000
 llm_backoff_seconds = 2.0
 # How long a model rests after a 429 or after running out of attempts.
 llm_unavailable_rest_seconds = 60.0

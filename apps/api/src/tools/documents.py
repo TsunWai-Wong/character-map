@@ -5,7 +5,7 @@ from collections.abc import Callable
 
 from agent.event_store import RunState
 from src.config import Settings
-from src.services.document_store import DOCUMENT_ATTACHED, DocumentStore
+from src.services.document_store import DocumentStore, list_attached
 
 # Curly quotes match straight ones. One character to one keeps the positions.
 _QUOTES = str.maketrans("‘’‚‛“”„‟", "''''\"\"\"\"")
@@ -142,10 +142,7 @@ def _load_lines(store: DocumentStore, state: RunState, name: str) -> list[str]:
     Raises:
         LookupError: The chat has no such document. The message lists its own.
     """
-    attached = {
-        event.data["name"]: event
-        for event in state.event_store.list_events(DOCUMENT_ATTACHED)
-    }
+    attached = list_attached(state)
     event = attached.get(name)
     if event is None:
         names = ", ".join(attached) or "none"

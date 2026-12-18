@@ -8,6 +8,7 @@ from pathlib import Path, PurePosixPath
 
 from pydantic import BaseModel, ValidationError
 
+from agent.event_store import Event, RunState
 from src.services.document_text import count_words
 
 # The session log's event for a document attached to the chat.
@@ -22,8 +23,37 @@ class DocumentMeta(BaseModel):
     thread_id: str
     lines: int
     words: int
-    tokens: int
     created_at: float
+    # The reader's notes on the lines read so far, and how many that is. A read
+    # that failed on a later part goes on from there.
+    summary: str = ""
+    read_lines: int = 0
+
+    @property
+    def is_read(self) -> bool:
+        """Say whether the reader has been through every line."""
+        return self.read_lines >= self.lines
+
+    def describe(self) -> str:
+        """Return its name and size, as in "`novel.txt`: 2 lines, about 6 words"."""
+        words = round(self.words, -3) if self.words >= 1000 else self.words
+        return f"`{self.name}`: {self.lines:,} lines, about {words:,} words"
+
+
+def list_attached(state: RunState) -> dict[str, Event]:
+    """Return the chat's documents by name, each the newest one attached.
+
+    Args:
+        state: A run of the chat.
+
+    Returns:
+        The documents' attach events. Each key is the document id, and its
+        data has the name and the user id.
+    """
+    return {
+        event.data["name"]: event
+        for event in state.event_store.list_events(DOCUMENT_ATTACHED)
+    }
 
 
 class DocumentStore:
@@ -59,15 +89,21 @@ class DocumentStore:
             thread_id=thread_id,
             lines=len(lines),
             words=count_words(text),
-            tokens=len(text) // 4,
             created_at=time.time(),
         )
         folder = self._root / user_id / meta.id
         folder.mkdir(parents=True)
         (folder / f"original{PurePosixPath(name).suffix.lower()}").write_bytes(data)
         (folder / "text.txt").write_text(text, encoding="utf-8")
-        (folder / "meta.json").write_text(meta.model_dump_json(), encoding="utf-8")
+        self.save_meta(user_id, meta)
         return meta
+
+    def save_meta(self, user_id: str, meta: DocumentMeta) -> None:
+        """Write a document's meta.json whole, so a crash never leaves half."""
+        path = self._root / user_id / meta.id / "meta.json"
+        temp = path.with_suffix(".tmp")
+        temp.write_text(meta.model_dump_json(), encoding="utf-8")
+        temp.replace(path)
 
     def load_meta(self, user_id: str, document_id: str) -> DocumentMeta | None:
         """Return a user's document, or None if the user has no such document.

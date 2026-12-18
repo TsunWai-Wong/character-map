@@ -44,7 +44,8 @@ class ContextAssembler:
         """Join the instruction and its optional sections, capping each one.
 
         Args:
-            state: The current run. What it shares with the user comes last.
+            state: The current run. Its notes come next to last, and what it
+                shares with the user last.
             skills: The skill menu.
             skill_docs: Docs of the loaded skills.
 
@@ -64,6 +65,8 @@ class ContextAssembler:
                 logger.warning("%s truncated: %d -> %d chars", name, len(content), cap)
                 content = content[:cap] + "\n…[truncated]"
             blocks.append(f"[{name}]\n{content}")
+        if state.system_notes:
+            blocks.append(state.system_notes)
         if state.shared_state is not None:
             blocks.append(str(state.shared_state))
 

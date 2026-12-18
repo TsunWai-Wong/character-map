@@ -17,6 +17,7 @@ from .fallback import (
     CooldownRecord,
     ModelChoice,
     ProviderUnavailable,
+    ReplyBroken,
     load_chain,
 )
 from .gemini_provider import GeminiProvider
@@ -37,6 +38,7 @@ __all__ = [
     "OpenAIProvider",
     "Provider",
     "ProviderUnavailable",
+    "ReplyBroken",
     "ToolCall",
     "ToolResult",
     "UnsupportedFile",

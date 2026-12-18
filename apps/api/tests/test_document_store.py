@@ -6,7 +6,13 @@ from pathlib import Path
 
 import pytest
 
-from src.services.document_store import DocumentStore
+from agent.event_store import RunState
+from src.services.document_store import (
+    DOCUMENT_ATTACHED,
+    DocumentMeta,
+    DocumentStore,
+    list_attached,
+)
 
 
 def test_saved_document_loads_for_its_user_only(tmp_path: Path) -> None:
@@ -48,3 +54,77 @@ def test_old_documents_go_once_their_chat_is_gone(
     assert store.load_meta("ann", young.id) == young
     assert not failed.exists()
     assert not empty.exists()
+
+
+def test_summary_is_saved_with_the_document(tmp_path: Path) -> None:
+    """The notes load back, and a meta.json from before them loads with none."""
+    store = DocumentStore(tmp_path)
+    meta = store.save_document("ann", "chat-1", "a.txt", b"", ["One."])
+    assert meta.summary == ""
+
+    meta.summary = "Notes."
+    store.save_meta("ann", meta)
+
+    saved = store.load_meta("ann", meta.id)
+    assert saved and saved.summary == "Notes."
+    # No temporary file is left beside it.
+    folder = tmp_path / "ann" / meta.id
+    assert sorted(path.name for path in folder.iterdir()) == [
+        "meta.json",
+        "original.txt",
+        "text.txt",
+    ]
+    old = meta.model_dump(exclude={"summary"})
+    assert DocumentMeta.model_validate(old).summary == ""
+
+
+def test_meta_says_its_size_in_round_words() -> None:
+    """Words round to the thousand from 1,000 up."""
+    meta = DocumentMeta(
+        id="a",
+        name="novel.txt",
+        thread_id="c",
+        lines=2061,
+        words=121573,
+        created_at=0,
+    )
+
+    assert meta.describe() == "`novel.txt`: 2,061 lines, about 122,000 words"
+    assert meta.model_copy(update={"words": 999}).describe().endswith("about 999 words")
+
+
+def test_chat_documents_are_listed_by_name_newest_first() -> None:
+    """Attaching a name again replaces the older one, across runs of the chat."""
+    first = RunState.begin_run("one")
+    first.append_event(
+        "run", DOCUMENT_ATTACHED, key="id-1", name="a.txt", user_id="ann"
+    )
+    first.append_event(
+        "run", DOCUMENT_ATTACHED, key="id-2", name="b.txt", user_id="ann"
+    )
+    second = RunState.begin_run("two", event_store=first.event_store)
+    second.append_event(
+        "run", DOCUMENT_ATTACHED, key="id-3", name="a.txt", user_id="ann"
+    )
+
+    attached = list_attached(second)
+
+    assert {name: event.key for name, event in attached.items()} == {
+        "a.txt": "id-3",
+        "b.txt": "id-2",
+    }
+
+
+def test_document_is_read_once_every_line_has_been() -> None:
+    """The reading goes on from the lines read so far."""
+    meta = DocumentMeta(
+        id="a", name="n.txt", thread_id="c", lines=10, words=5, created_at=0
+    )
+    assert meta.read_lines == 0
+    assert not meta.is_read
+
+    meta.read_lines = 4
+    assert not meta.is_read
+
+    meta.read_lines = 10
+    assert meta.is_read

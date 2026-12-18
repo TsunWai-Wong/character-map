@@ -36,7 +36,7 @@ from agent.event_store import AGENT_MESSAGE, INJECTED_MESSAGE, RunState
 from agent.llm_service import LLMService
 from agent.monitoring import setup_tracing
 from agent.prompts import PromptRegistry
-from agent.providers import AllModelsFailed, ErrorClass, classify_error
+from agent.providers import AllModelsFailed, ErrorClass, ReplyBroken, classify_error
 from agent.session import Session
 from gen_ui.graph import Character, Edit, GraphState, Group, describe_edits
 from gen_ui.stream import UiStream
@@ -46,7 +46,7 @@ from src.main import build_agent
 from src.services import build_services
 from src.services.characters import CharacterService
 from src.services.document_store import DOCUMENT_ATTACHED, DocumentMeta
-from src.services.document_text import DocumentError, extract_text
+from src.services.document_text import DocumentError, check_size, extract_text
 from src.user_cookie import make_user, read_user
 
 logger = logging.getLogger(__name__)
@@ -121,6 +121,15 @@ def create_app(agent: Agent, settings: Settings) -> FastAPI:
         allow_headers=["*"],
     )
 
+    def read_file(name: str, data: bytes) -> list[str]:
+        """Extract a file's paragraphs, and refuse it if it is too long.
+
+        Near the limit, Gemini counts the tokens, so it runs off the event loop.
+        """
+        lines = extract_text(name, data, settings)
+        check_size(lines, settings, agent.llm.count_tokens)
+        return lines
+
     @app.post("/documents")
     async def upload_document(thread_id: str, request: Request) -> JSONResponse:
         """Save a file attached to a chat, and return its id and size.
@@ -154,14 +163,14 @@ def create_app(agent: Agent, settings: Settings) -> FastAPI:
         upload_limits.add_use(user_id, ip, len(data))
 
         try:
-            lines = await asyncio.to_thread(extract_text, name, data, settings)
+            lines = await asyncio.to_thread(read_file, name, data)
         except DocumentError as error:
             raise HTTPException(422, str(error)) from error
         meta = await asyncio.to_thread(
             documents.save_document, user_id, thread_id, name, data, lines
         )
         response = JSONResponse(
-            meta.model_dump(include={"id", "name", "lines", "words", "tokens"})
+            meta.model_dump(include={"id", "name", "lines", "words"})
         )
         _set_cookie(response, cookie, settings)
         return response
@@ -446,6 +455,13 @@ def _stream_run(
             )
         else:
             end = RunErrorEvent(message=str(error), code="all_models_failed")
+    except ReplyBroken:
+        logger.exception("Run %s in chat %s broke", run.run_id, run.thread_id)
+        end = RunErrorEvent(
+            message="The model stopped partway through its answer. Undo its "
+            "changes, or send your message again.",
+            code="reply_broken",
+        )
     except Exception:
         logger.exception("Run %s in chat %s failed", run.run_id, run.thread_id)
         end = RunErrorEvent(message="The agent failed. Try again.")
@@ -539,6 +555,7 @@ def _ask_agent(
     if note:
         state.record_message(INJECTED_MESSAGE, agent.llm.build_user_message(note))
     stream = UiStream(emit, agent, state, graph)
+    state.send_step = stream.send_step
     answer = agent.run_loop(question, state=state, emit=stream.send_event)
     stream.send_answer(answer)
     _add_photos(photos, state, graph, known, stream)
@@ -618,17 +635,8 @@ def _write_note(
             parts.append("\n- ".join([f"{heading}:", *lines]))
     notes = ["\n".join(["[Board update]", *parts])] if parts else []
     if attached:
-        files = "".join(
-            f"\n- `{meta.name}`: {meta.lines:,} lines, about "
-            f"{round(meta.words, -3) if meta.words >= 1000 else meta.words:,} words"
-            for meta in attached
-        )
-        # The prompt still says to call find_plot first. #21 moves this into it.
-        notes.append(
-            f"[Attached]{files}\nUse search_document and read_document to find "
-            "what the user asks in these documents, not find_plot. Give the line "
-            "numbers you read."
-        )
+        files = "".join(f"\n- {meta.describe()}" for meta in attached)
+        notes.append(f"[Attached]{files}")
     return "\n\n".join(notes)
 
 

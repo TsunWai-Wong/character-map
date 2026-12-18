@@ -125,7 +125,9 @@ class UiStream:
             self._send_chunk(answer, is_thought=False)
             self._close_message()
 
-    def send_step(self, kind: str, doing: str, done: str = "") -> None:
+    def send_step(
+        self, kind: str, doing: str, done: str = "", failed: bool = False
+    ) -> None:
         """Show work of the server's own in the work log.
 
         Call it before the work, then again after it with what came of it.
@@ -134,8 +136,9 @@ class UiStream:
             kind: What the work is, such as "photos". It picks the icon.
             doing: The text during the work, such as "Looking for photos".
             done: The text after it, such as "Added 3 of 4 photos".
+            failed: Whether the work failed. The step then shows as failed.
         """
-        status = "done" if done else "active"
+        status = "failed" if failed else "done" if done else "active"
         step = {"id": kind, "kind": kind, "status": status, "doing": doing}
         self._send(CustomEvent(name="work_step", value={**step, "done": done}))
 

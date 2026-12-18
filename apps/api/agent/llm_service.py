@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, cast
 from openinference.semconv.trace import SpanAttributes
 from pydantic import BaseModel
 
-from .models import ModelGateway, StructuredResponse
+from .models import ModelGateway, StructuredResponse, TokenCounter
 from .monitoring import get_tracer, set_chat_input, set_chat_output
 from .providers import (
     Attachment,
@@ -27,6 +27,7 @@ from .providers.fallback import (
     CooldownRecord,
     ModelChoice,
     ProviderUnavailable,
+    ReplyBroken,
     load_chain,
 )
 from .providers.model_registry import build_registry
@@ -127,7 +128,7 @@ class LLMService:
         """Call the best available model and stream its reply.
 
         Retries and fallback stop at the first chunk, so a reply never mixes
-        two models. A later failure raises as it is.
+        two models.
 
         Args:
             messages: The conversation.
@@ -141,6 +142,7 @@ class LLMService:
 
         Raises:
             AllModelsFailed: The chain ran out before a first chunk.
+            ReplyBroken: The stream failed after its first chunk.
         """
 
         def open_stream(
@@ -160,12 +162,40 @@ class LLMService:
             "llm.chat", openinference_span_kind="llm"
         ) as span:
             set_chat_input(span, messages, system)
-            for item in self._run_chain(span, None, open_stream):
+            for item in self._guard_reply(self._run_chain(span, None, open_stream)):
                 if isinstance(item, ChatResponse):
                     set_chat_output(span, item)
                     return item
                 on_chunk(item)
         raise ValueError("The stream ended without a response.")
+
+    def count_tokens(self, text: str) -> int | None:
+        """Count a text's tokens with the first ready model that can.
+
+        Args:
+            text: The text.
+
+        Returns:
+            The tokens, or None if no model can count or every try failed.
+        """
+        for choice in self.cooldowns.get_ready_models(self.chain):
+            try:
+                provider = self._build_provider(choice)
+                if isinstance(provider, TokenCounter):
+                    return provider.count_tokens(text, model=choice.model)
+            except Exception as error:
+                logger.warning("%s could not count tokens: %s", choice, error)
+        return None
+
+    @staticmethod
+    def _guard_reply(
+        items: Iterator[ChatChunk | ChatResponse],
+    ) -> Iterator[ChatChunk | ChatResponse]:
+        """Yield a reply's items, and raise ReplyBroken if the stream fails."""
+        try:
+            yield from items
+        except Exception as error:
+            raise ReplyBroken(f"{type(error).__name__}: {error}") from error
 
     def generate_response[T: BaseModel](
         self,

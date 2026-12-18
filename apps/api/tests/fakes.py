@@ -65,6 +65,7 @@ def make_settings(**overrides: Any) -> Settings:
     """
     # A new folder, so no test reads or deletes the real documents.
     overrides.setdefault("documents_dir", Path(tempfile.mkdtemp()))
+    overrides.setdefault("document_chunk_interval_seconds", 0.0)
     return Settings(
         app_user_agent="gen-ui-tests",
         wikipedia_api_url="https://{wiki}.wikipedia.test/api.php",

@@ -65,8 +65,9 @@ curl -N localhost:8000/agent -H 'Content-Type: application/json' \
 - `CUSTOM` `work_step` shows work of the server's own in the panel's work log,
   such as that search for photos. It is `{ id, kind, status, doing, done }`, and
   one with the same `id` replaces the last. To show other work, call
-  `UiStream.send_step` before and after it. The panel needs no change, unless the
-  `kind` should have its own icon (`step-icon.tsx`).
+  `UiStream.send_step` before and after it, with `failed=True` if it failed.
+  The panel needs no change, unless the `kind` should have its own icon
+  (`step-icon.tsx`).
 - After each model call, `CUSTOM` `context_usage` carries `{ used, window }`:
   that call's input and output tokens, without thinking, and the model's token
   budget. It drops on the first call after `ContextBudget` summarizes older
@@ -104,7 +105,9 @@ The code is in three folders:
 2. **Tools.** `find_plot`, in `docs/movie_tools.md`.
 3. **Models.** `LLMService` tries `LLM_CHAIN` in order. A model that is rate
    limited rests for `llm_unavailable_rest_seconds`, and the next one answers.
-   Once a reply has started to stream, a failure ends the run instead.
+   Once a reply has started to stream, a failure ends the run with
+   `RUN_ERROR` and the code `reply_broken`, because another model cannot
+   continue it.
 4. **Middleware**, cheapest first:
    - `StepBudget` caps the steps of a run.
    - `TieredApproval` blocks or pauses tool calls that match
@@ -117,6 +120,18 @@ The code is in three folders:
      `llm_token_budget × context_compress_threshold`.
    - `InputGuard` refuses off-topic or injected messages. It joins only when
      `DECIDER_URL` is set, because it needs a decider service.
+   - `DocumentReader` comes after `InputGuard`, so a refused message is never
+     read. Before the first model call, a reader sub-agent, with no tools, writes
+     notes on each attached document not yet read through. A long document is
+     read in parts of about `document_chunk_tokens`, one after another and at
+     least `document_chunk_interval_seconds` apart. Each part gets its own
+     notes, joined under its lines, so a later part cannot lose an earlier
+     one's. The notes and how far they got are saved with the document. Every run then has the notes of the chat's documents in its
+     system prompt
+     (`RunState.system_notes`). A hook cannot reach the panel, so it shows the
+     "Reading…" step through `RunState.send_step`, which the server sets to
+     `UiStream.send_step`. A part it cannot read stops the run with a message,
+     and the next message goes on from that part.
 
 ## Models
 

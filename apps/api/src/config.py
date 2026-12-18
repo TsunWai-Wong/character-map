@@ -45,6 +45,17 @@ class ToolRule(BaseModel):
     reason: NonBlankStr
 
 
+class TokenFactors(BaseModel):
+    """Tokens for each character of a script, and for each numbered line."""
+
+    model_config = ConfigDict(frozen=True)
+
+    latin: PositiveFloat
+    dense: PositiveFloat
+    other: PositiveFloat
+    line: PositiveFloat
+
+
 class Settings(BaseSettings):
     """All application settings, typed and validated."""
 
@@ -161,11 +172,19 @@ class Settings(BaseSettings):
     cleanup_interval_seconds: PositiveFloat
     document_types: list[NonBlankStr]
     document_max_bytes: PositiveInt
+    document_max_tokens: PositiveInt
+    document_chunk_tokens: PositiveInt
+    document_chunk_interval_seconds: NonNegativeFloat
+    document_token_factors: TokenFactors
+    document_estimate_low: PositiveFloat
+    document_estimate_high: PositiveFloat
     document_encodings: list[NonBlankStr]
     document_paragraph_max_chars: PositiveInt
     # At least 2, to show the first and the last match.
     document_search_hits_max: Annotated[int, Field(ge=2)]
     document_search_context_chars: PositiveInt
+    document_summary_max_words: PositiveInt
+    document_reader_max_steps: PositiveInt
     epub_max_unzipped_bytes: PositiveInt
     pdf_min_chars_per_page: PositiveInt
     pdf_margin_lines: PositiveInt

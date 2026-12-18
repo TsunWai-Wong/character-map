@@ -1,9 +1,10 @@
-"""Turn an uploaded file into its paragraphs, one per line."""
+"""Turn an uploaded file into its paragraphs, one per line, and size them up."""
 
 import io
 import re
 import zipfile
 from collections import Counter
+from collections.abc import Callable
 from html.parser import HTMLParser
 from pathlib import PurePosixPath
 from urllib.parse import unquote
@@ -12,7 +13,7 @@ from xml.etree import ElementTree
 from charset_normalizer import from_bytes
 from pypdf import PdfReader
 
-from src.config import Settings
+from src.config import Settings, TokenFactors
 
 # A sentence and the spaces after it. Chinese and Japanese put none.
 _SENTENCE = re.compile(r".+?(?:[.!?][\"'”’]?\s+|[。！？][」』”’\"]?\s*|$)")
@@ -21,6 +22,10 @@ _BLANK_LINE = re.compile(r"\n\s*\n")
 # Chinese and Japanese have no spaces, so each character counts as a word.
 _CJK = "぀-ヿ㐀-鿿豈-﫿"
 _WORD = re.compile(rf"[{_CJK}]|[^\s{_CJK}]+")
+# Chinese, Japanese and Korean, with their punctuation.
+_DENSE = re.compile(rf"[{_CJK}\u1100-\u11ff\uac00-\ud7af\u3000-\u303f\uff00-\uffef]")
+# ASCII, Latin, Greek, Cyrillic and Devanagari: the fewest tokens a character.
+_LATIN = re.compile(r"[\x00-\u052f\u0900-\u097f\u1e00-\u1eff]")
 _BLOCK_TAGS = frozenset(
     {"p", "div", "br", "li", "tr", "blockquote", "h1", "h2", "h3", "h4", "h5", "h6"}
 )
@@ -58,6 +63,96 @@ def extract_text(name: str, data: bytes, settings: Settings) -> list[str]:
     if not lines:
         raise DocumentError("No text found.")
     return lines
+
+
+def number_lines(lines: list[str], start: int = 1) -> str:
+    """Return the lines as the reader gets them, each after its number.
+
+    Args:
+        lines: The lines.
+        start: The number of the first line.
+    """
+    return "\n".join(f"{number}| {line}" for number, line in enumerate(lines, start))
+
+
+def split_lines(
+    lines: list[str], factors: TokenFactors, max_tokens: int
+) -> list[tuple[int, int]]:
+    """Cut a document into parts of about max_tokens, between its lines.
+
+    Args:
+        lines: The document's paragraphs.
+        factors: The tokens for each character of a script, and each line.
+        max_tokens: The most estimated tokens in a part. A line over it stays
+            a part of its own.
+
+    Returns:
+        Each part as the index of its first line and the index after its last.
+    """
+    parts: list[tuple[int, int]] = []
+    first, size = 0, 0
+    for index, line in enumerate(lines):
+        cost = estimate_tokens([line], factors)
+        if size and size + cost > max_tokens:
+            parts.append((first, index))
+            first, size = index, 0
+        size += cost
+    if first < len(lines):
+        parts.append((first, len(lines)))
+    return parts
+
+
+def check_size(
+    lines: list[str], settings: Settings, count_tokens: Callable[[str], int | None]
+) -> None:
+    """Refuse a document that is too long to read, even in parts.
+
+    The estimate decides, unless it is near the limit. There the real count may
+    fall on either side, so a model counts, if one can.
+
+    Args:
+        lines: The document's paragraphs.
+        settings: Application settings.
+        count_tokens: Counts a text's tokens, or gives None when it cannot.
+
+    Raises:
+        DocumentError: The document is too long.
+    """
+    limit = settings.document_max_tokens
+    tokens = estimate_tokens(lines, settings.document_token_factors)
+    low, high = settings.document_estimate_low, settings.document_estimate_high
+    if limit * low <= tokens <= limit * high:
+        tokens = count_tokens(number_lines(lines)) or tokens
+    if tokens > limit:
+        raise DocumentError(
+            f"This document is too long: about {round(tokens, -3):,} tokens; "
+            f"the limit is {limit:,}."
+        )
+
+
+def estimate_tokens(lines: list[str], factors: TokenFactors) -> int:
+    """Estimate the tokens of a document's lines, as the reader gets them.
+
+    Each character costs by its script, and each line costs its number. It was
+    0.9 to 1.3 of Gemini's real count for 11 languages and a Chinese novel.
+
+    Args:
+        lines: The document's paragraphs.
+        factors: The tokens for each character of a script, and each line.
+
+    Returns:
+        The estimate.
+    """
+    text = "".join(lines)
+    dense = len(text) - len(_DENSE.sub("", text))
+    latin = len(text) - len(_LATIN.sub("", text))
+    other = len(text) - dense - latin
+    return round(
+        latin * factors.latin
+        + dense * factors.dense
+        + other * factors.other
+        + len(lines) * factors.line
+    )
 
 
 def count_words(text: str) -> int:
