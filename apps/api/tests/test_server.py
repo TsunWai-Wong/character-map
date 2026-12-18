@@ -822,6 +822,9 @@ def test_agent_ends_with_run_error_when_no_model_answers(
 
     assert [event["type"] for event in events] == ["RUN_STARTED", "RUN_ERROR"]
     assert events[-1]["code"] == "all_models_failed"
+    assert events[-1]["message"] == (
+        "The model is overloaded or timed out. Try again in a minute."
+    )
 
 
 def test_rate_limited_models_say_so(monkeypatch: pytest.MonkeyPatch) -> None:

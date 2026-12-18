@@ -88,6 +88,11 @@ export type ChatMessage =
   | { id: string; role: "agent" | "warning"; text: string }
   | { id: string; role: "work"; steps: Step[] }
 
+// What the AG-UI client throws when a request fails. If the server answered
+// with an HTTP error, `status` is its code and `payload.detail` its reason. With
+// no `status`, the server never answered, or its stream broke.
+export type RequestFailure = { status?: number; payload?: { detail?: unknown } }
+
 // The `context_usage` event after each model call: that call's total tokens
 // and the model's token budget.
 export type ContextUsage = { used: number; window: number }

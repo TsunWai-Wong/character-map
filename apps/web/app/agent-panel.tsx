@@ -28,6 +28,7 @@ import type {
   ContextUsage,
   GraphState,
   Removal,
+  RequestFailure,
   Step,
 } from "./types"
 import { useArrangeBoard } from "./use-arrange-board"
@@ -36,6 +37,7 @@ import { useArrangeBoard } from "./use-arrange-board"
 const AGENT_URL = `${process.env.NEXT_PUBLIC_AGENT_API_URL}/agent`
 const DOCUMENTS_URL = `${process.env.NEXT_PUBLIC_AGENT_API_URL}/documents`
 const FAILED = "The agent couldn't answer. Try again."
+const LOST = "Lost the connection to the agent. Try again."
 const EXPIRED =
   "This chat was idle too long, so the agent no longer remembers its earlier messages. The board is unchanged."
 
@@ -299,21 +301,23 @@ function AgentPanel({
               outcome = "done"
             },
             // The server explains a daily limit, models at their usage limit,
-            // or a reply that broke. Other errors are not for the user.
+            // models that are down, or a reply that broke. Other errors are not
+            // for the user.
             onRunErrorEvent: ({ event }) =>
               add(
                 "agent",
                 event.code === "busy" ||
                   event.code === "rate_limited" ||
+                  event.code === "all_models_failed" ||
                   event.code === "reply_broken"
                   ? event.message
                   : FAILED
               ),
           }
         )
-      } catch {
+      } catch (error) {
         // The request or its stream failed. A RUN_ERROR comes as an event.
-        add("agent", FAILED)
+        add("agent", describeFailure(error as RequestFailure | undefined))
       }
       if (needsArranging) arrangeBoard(groupsRef.current, hadCards)
       if (madeGroups.length)
@@ -424,6 +428,13 @@ function appendText(messages: ChatMessage[], id: string, delta: string) {
       ? { ...message, text: message.text + delta }
       : message
   )
+}
+
+// What to tell the user when a request failed. The server gives a reason for
+// its own refusals, such as a chat that already has a run going.
+function describeFailure(failure?: RequestFailure) {
+  if (typeof failure?.payload?.detail === "string") return failure.payload.detail
+  return failure?.status ? FAILED : LOST
 }
 
 function dropThinking(steps: Step[]) {

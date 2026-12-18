@@ -447,6 +447,7 @@ def _stream_run(
                 outcome=_build_interrupt(state, graph),
             )
     except AllModelsFailed as error:
+        logger.warning("Run %s in chat %s failed: %s", run.run_id, run.thread_id, error)
         if any(classify_error(e) is ErrorClass.RATE_LIMITED for _, e in error.failures):
             end = RunErrorEvent(
                 message="The model has reached its usage limit. Try again in a "
@@ -454,7 +455,10 @@ def _stream_run(
                 code="rate_limited",
             )
         else:
-            end = RunErrorEvent(message=str(error), code="all_models_failed")
+            end = RunErrorEvent(
+                message="The model is overloaded or timed out. Try again in a minute.",
+                code="all_models_failed",
+            )
     except ReplyBroken:
         logger.exception("Run %s in chat %s broke", run.run_id, run.thread_id)
         end = RunErrorEvent(
