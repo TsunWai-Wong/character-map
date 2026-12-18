@@ -202,7 +202,6 @@ function AgentPanel({
     let wereEditsRead = false
     const hadCards = flow.getNodes().length > 0
     let needsArranging = false
-    const madeGroups: string[] = []
     const nextPosition = placeBelow(flow.getNodes())
     const workId = crypto.randomUUID()
     setMessages((current) => [
@@ -268,11 +267,9 @@ function AgentPanel({
               )
               history.by = "user"
               for (const change of event.delta) {
-                const [, kind, , field] = change.path.split("/")
+                const field = change.path.split("/")[3]
                 // Other fields, such as a name or a role, move nothing.
                 needsArranging ||= !field || field === "members"
-                if (kind === "groups" && !field && change.op === "add")
-                  madeGroups.push(change.value.name)
               }
             },
             onCustomEvent: ({ event }) => {
@@ -320,11 +317,6 @@ function AgentPanel({
         add("agent", describeFailure(error as RequestFailure | undefined))
       }
       if (needsArranging) arrangeBoard(groupsRef.current, hadCards)
-      if (madeGroups.length)
-        add(
-          "warning",
-          `The agent made ${madeGroups.length === 1 ? "a group" : `${madeGroups.length} groups`}: ${madeGroups.join(", ")}. Check the members, they may be wrong.`
-        )
       // The run failed early, or only removed or kept characters, so the model
       // has not seen these. The next message sends them again.
       if (!wereEditsRead) history.edits.unshift(...edits)
