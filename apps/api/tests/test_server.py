@@ -975,16 +975,53 @@ def test_document_of_another_user_or_chat_is_not_found(
 def test_idle_chat_loses_its_documents(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Dropping an idle chat deletes its old files, but not one just uploaded."""
+    """The cleanup deletes an idle chat's files, with no new message."""
+    _record_sessions(monkeypatch)
+    settings = make_settings(
+        documents_dir=tmp_path, session_idle_minutes=1, cleanup_interval_seconds=0.01
+    )
+    with _make_client(settings) as client:
+        document = _upload(client).json()["id"]
+        _stream_run(client, forwardedProps={"documents": [document]})
+        assert list(tmp_path.glob("*/*/"))
+
+        now = time.time()
+        monkeypatch.setattr(time, "time", lambda: now + 120)
+        deadline = time.monotonic() + 5
+        while list(tmp_path.glob("*/*/")) and time.monotonic() < deadline:
+            time.sleep(0.01)
+
+    assert not list(tmp_path.glob("*/*/"))
+
+
+def test_old_document_is_kept_when_sent(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Sending a file attached long ago does not delete it."""
     _record_sessions(monkeypatch)
     client = _make_client(make_settings(documents_dir=tmp_path, session_idle_minutes=1))
-
-    old = _upload(client).json()["id"]
-    _stream_run(client, forwardedProps={"documents": [old]})
+    document = _upload(client).json()["id"]
     now = time.time()
     monkeypatch.setattr(time, "time", lambda: now + 120)
-    new = _upload(client).json()["id"]
-    _stream_run(client, forwardedProps={"documents": [new]})
 
-    [user] = tmp_path.iterdir()
-    assert [folder.name for folder in user.iterdir()] == [new]
+    _stream_run(client, forwardedProps={"documents": [document]})
+
+    assert [folder.name for folder in tmp_path.glob("*/*/")] == [document]
+
+
+def test_removed_document_is_deleted_for_its_user_only(tmp_path: Path) -> None:
+    """The web app may delete a user's file. Another user can't."""
+    client = _make_client(make_settings(documents_dir=tmp_path))
+    other = TestClient(client.app)
+    _upload(other)
+    path = f"/documents/{_upload(client).json()['id']}"
+    preflight = {
+        "Origin": "http://web.test",
+        "Access-Control-Request-Method": "DELETE",
+    }
+
+    assert client.options(path, headers=preflight).status_code == 200
+    assert other.delete(path).status_code == 204
+    assert len(list(tmp_path.glob("*/*/"))) == 2
+    assert client.delete(path).status_code == 204
+    assert len(list(tmp_path.glob("*/*/"))) == 1

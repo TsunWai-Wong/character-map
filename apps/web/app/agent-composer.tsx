@@ -39,7 +39,7 @@ function AgentComposer({
   onDraftChange: (draft: string) => void
   attachments: Attachment[]
   onAttach: (files: File[]) => void
-  onRemove: (id: string) => void
+  onRemove: (attachment: Attachment) => void
   onSend: () => void
   busy: boolean
   minimized: boolean
@@ -115,12 +115,12 @@ function AgentComposer({
         >
           {hasFiles && (
             <div className="mb-2 no-scrollbar flex shrink-0 gap-1.5 overflow-x-auto">
-              {attachments.map(({ id, file, status }) => (
+              {attachments.map((attachment) => (
                 <FileChip
-                  key={id}
-                  file={file}
-                  status={status}
-                  onRemove={() => onRemove(id)}
+                  key={attachment.id}
+                  file={attachment.file}
+                  status={attachment.status}
+                  onRemove={() => onRemove(attachment)}
                 />
               ))}
             </div>

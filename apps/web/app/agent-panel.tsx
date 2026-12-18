@@ -32,7 +32,7 @@ import type {
 } from "./types"
 import { useArrangeBoard } from "./use-arrange-board"
 
-// POST /agent and POST /documents in apps/api/src/server.py.
+// The routes in apps/api/src/server.py.
 const AGENT_URL = `${process.env.NEXT_PUBLIC_AGENT_API_URL}/agent`
 const DOCUMENTS_URL = `${process.env.NEXT_PUBLIC_AGENT_API_URL}/documents`
 const FAILED = "The agent couldn't answer. Try again."
@@ -74,6 +74,7 @@ function AgentPanel({
   // One upload at a time. A new browser's first upload gets its cookie, and the
   // next request sends it, instead of making a second user.
   const uploads = useRef<Promise<unknown>>(Promise.resolve())
+  const removedIds = useRef(new Set<string>())
   const [minimized, setMinimized] = useState(false)
   // How full the model's context was at its latest call, from 0 to 1.
   const [contextUsed, setContextUsed] = useState(0)
@@ -116,17 +117,34 @@ function AgentPanel({
     setAttachments((current) => [...current, ...added])
   }
 
+  // Deletes the file on the server too, once it is there. If that fails, the
+  // server's own cleanup deletes it later.
+  function removeAttachment({ id, upload }: Attachment) {
+    removedIds.current.add(id)
+    setAttachments((current) => current.filter((a) => a.id !== id))
+    upload
+      .then((documentId) =>
+        fetch(`${DOCUMENTS_URL}/${documentId}`, {
+          method: "DELETE",
+          credentials: "include",
+        })
+      )
+      .catch(() => {})
+  }
+
   function send(text: string) {
     const prompt = text.trim()
     if (!prompt || isPending) return
 
     startTransition(async () => {
+      // The whole queue, so a new browser's first run never races an upload
+      // for its cookie.
+      await uploads.current
+      // A file can be removed during the wait.
+      const sent = attachments.filter(({ id }) => !removedIds.current.has(id))
       let documents: string[]
       try {
-        // The whole queue, so a new browser's first run never races an upload
-        // for its cookie.
-        await uploads.current
-        documents = await Promise.all(attachments.map(({ upload }) => upload))
+        documents = await Promise.all(sent.map(({ upload }) => upload))
       } catch {
         // The failed file's chip says so, and the message stays in the box.
         return
@@ -140,7 +158,7 @@ function AgentPanel({
           id: crypto.randomUUID(),
           role: "user",
           text: prompt,
-          files: attachments.map(({ file }) => file),
+          files: sent.map(({ file }) => file),
         },
       ])
       agent.addMessage({
@@ -387,9 +405,7 @@ function AgentPanel({
         onDraftChange={setDraft}
         attachments={attachments}
         onAttach={attach}
-        onRemove={(id) =>
-          setAttachments((current) => current.filter((a) => a.id !== id))
-        }
+        onRemove={removeAttachment}
         onSend={() => send(draft)}
         busy={isPending}
         minimized={minimized}

@@ -4,7 +4,8 @@ import asyncio
 import logging
 import threading
 import time
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import AsyncIterator, Callable, Iterator, Mapping
+from contextlib import asynccontextmanager
 from pathlib import PurePosixPath
 from queue import Queue
 from urllib.parse import unquote
@@ -70,14 +71,6 @@ def create_app(agent: Agent, settings: Settings) -> FastAPI:
     Returns:
         The app.
     """
-    app = FastAPI()
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=settings.cors_origins,
-        allow_credentials=True,
-        allow_methods=["POST"],
-        allow_headers=["*"],
-    )
     services = build_services(settings)
     photos, documents = services.characters, services.documents
     secret = settings.cookie_secret.get_secret_value()
@@ -96,6 +89,37 @@ def create_app(agent: Agent, settings: Settings) -> FastAPI:
         settings.daily_upload_bytes_total,
     )
     lock = threading.Lock()
+
+    def delete_idle() -> None:
+        """Forget the idle chats, and delete the old documents of gone chats."""
+        with lock:
+            _drop_idle(sessions, running_chats, idle_seconds)
+            documents.delete_old(set(sessions), time.time() - idle_seconds)
+
+    async def clean_up() -> None:
+        """Delete what is idle, at the start and then at each interval."""
+        while True:
+            try:
+                await asyncio.to_thread(delete_idle)
+            except OSError:
+                logger.exception("Could not delete old documents.")
+            await asyncio.sleep(settings.cleanup_interval_seconds)
+
+    @asynccontextmanager
+    async def run_cleanup(app: FastAPI) -> AsyncIterator[None]:
+        """Clean up for as long as the app runs."""
+        task = asyncio.create_task(clean_up())
+        yield
+        task.cancel()
+
+    app = FastAPI(lifespan=run_cleanup)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_origins,
+        allow_credentials=True,
+        allow_methods=["POST", "DELETE"],
+        allow_headers=["*"],
+    )
 
     @app.post("/documents")
     async def upload_document(thread_id: str, request: Request) -> JSONResponse:
@@ -142,6 +166,14 @@ def create_app(agent: Agent, settings: Settings) -> FastAPI:
         _set_cookie(response, cookie, settings)
         return response
 
+    @app.delete("/documents/{document_id}", status_code=204)
+    def delete_document(document_id: str, request: Request) -> None:
+        """Delete a document the user removed from the message box."""
+        user_id = read_user(request.cookies.get("user"), secret)
+        if user_id:
+            with lock:
+                documents.delete_document(user_id, document_id)
+
     @app.post("/agent")
     def run_agent(run: RunAgentInput, request: Request) -> StreamingResponse:
         """Run the agent on the chat's last user message, streamed as AG-UI events.
@@ -159,16 +191,15 @@ def create_app(agent: Agent, settings: Settings) -> FastAPI:
         if not question:
             raise HTTPException(status_code=422, detail="No user message to answer.")
         attached: list[DocumentMeta] = []
-        for document_id in (run.forwarded_props or {}).get("documents", []):
-            meta = documents.load_meta(user_id, str(document_id))
-            if meta is None or meta.thread_id != run.thread_id:
-                raise HTTPException(status_code=404, detail="Document not found.")
-            attached.append(meta)
-
         events: Queue[BaseEvent | None] = Queue()
         with lock:
+            # In the lock, so the cleanup can't delete a document being sent.
+            for document_id in (run.forwarded_props or {}).get("documents", []):
+                meta = documents.load_meta(user_id, str(document_id))
+                if meta is None or meta.thread_id != run.thread_id:
+                    raise HTTPException(status_code=404, detail="Document not found.")
+                attached.append(meta)
             _drop_idle(sessions, running_chats, idle_seconds)
-            documents.delete_old(set(sessions), time.time() - idle_seconds)
             if chat in running_chats:
                 raise HTTPException(
                     status_code=409, detail="This chat already has a run going."

@@ -84,6 +84,11 @@ class DocumentStore:
         text = (self._root / user_id / document_id / "text.txt").read_text("utf-8")
         return text.split("\n")
 
+    def delete_document(self, user_id: str, document_id: str) -> None:
+        """Delete a user's document, if the user has it."""
+        if self.load_meta(user_id, document_id):
+            shutil.rmtree(self._root / user_id / document_id)
+
     def delete_old(self, chats: set[tuple[str, str]], before: float) -> None:
         """Delete the documents saved before a time whose chat is gone.
 

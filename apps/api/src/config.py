@@ -158,6 +158,7 @@ class Settings(BaseSettings):
 
     # From config.toml: documents the user attaches
     documents_dir: Path
+    cleanup_interval_seconds: PositiveFloat
     document_types: list[NonBlankStr]
     document_max_bytes: PositiveInt
     document_encodings: list[NonBlankStr]

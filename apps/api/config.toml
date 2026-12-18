@@ -90,6 +90,8 @@ daily_upload_bytes_total = 1000000000
 
 # Documents the user attaches. A document is deleted with its chat.
 documents_dir = ".data/documents"
+# How often idle chats and their documents are deleted.
+cleanup_interval_seconds = 600.0
 # The types and size must match FILE_TYPES and MAX_FILE_MB in
 # apps/web/app/attach-menu.tsx.
 document_types = [".txt", ".md", ".epub", ".pdf"]
