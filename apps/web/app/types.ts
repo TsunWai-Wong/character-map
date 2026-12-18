@@ -71,6 +71,16 @@ export type Step = {
 // Something the agent wants to remove from the board, if the user agrees.
 export type Removal = { kind: "character" | "group"; name: string }
 
+// A file in the message box. Its upload starts when it is attached, and gives
+// its document id on the server. `error` says why it failed.
+export type Attachment = {
+  id: string
+  file: File
+  upload: Promise<string>
+  status: "uploading" | "ready" | "failed"
+  error?: string
+}
+
 // An entry in the chat. Each run has one work log, above the agent's reply. A
 // warning comes from the app.
 export type ChatMessage =

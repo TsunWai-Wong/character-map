@@ -21,6 +21,7 @@ import { ChatMessages } from "./chat-messages"
 import { applyEdit, placeBelow, readSelection } from "./graph-state"
 import { GroupsContext } from "./groups"
 import type {
+  Attachment,
   BoardHistory,
   CharacterNodeType,
   ChatMessage,
@@ -31,8 +32,9 @@ import type {
 } from "./types"
 import { useArrangeBoard } from "./use-arrange-board"
 
-// POST /agent in apps/api/src/server.py.
+// POST /agent and POST /documents in apps/api/src/server.py.
 const AGENT_URL = `${process.env.NEXT_PUBLIC_AGENT_API_URL}/agent`
+const DOCUMENTS_URL = `${process.env.NEXT_PUBLIC_AGENT_API_URL}/documents`
 const FAILED = "The agent couldn't answer. Try again."
 const EXPIRED =
   "This chat was idle too long, so the agent no longer remembers its earlier messages. The board is unchanged."
@@ -68,7 +70,10 @@ function AgentPanel({
   const [title, setTitle] = useState("New chat")
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [draft, setDraft] = useState("")
-  const [files, setFiles] = useState<File[]>([])
+  const [attachments, setAttachments] = useState<Attachment[]>([])
+  // One upload at a time. A new browser's first upload gets its cookie, and the
+  // next request sends it, instead of making a second user.
+  const uploads = useRef<Promise<unknown>>(Promise.resolve())
   const [minimized, setMinimized] = useState(false)
   // How full the model's context was at its latest call, from 0 to 1.
   const [contextUsed, setContextUsed] = useState(0)
@@ -84,20 +89,67 @@ function AgentPanel({
     setMessages((current) => [...current, { id, role, text }])
   }
 
+  function updateAttachment(id: string, change: Partial<Attachment>) {
+    setAttachments((current) =>
+      current.map((attachment) =>
+        attachment.id === id ? { ...attachment, ...change } : attachment
+      )
+    )
+  }
+
+  // Uploads each file as soon as it is attached, so it is ready by the time the
+  // message is sent.
+  function attach(files: File[]) {
+    const added = files.map((file): Attachment => {
+      const id = crypto.randomUUID()
+      const upload = uploads.current.then(() =>
+        uploadFile(file, agent.threadId)
+      )
+      uploads.current = upload.catch(() => {})
+      upload.then(
+        () => updateAttachment(id, { status: "ready" }),
+        (error: Error) =>
+          updateAttachment(id, { status: "failed", error: error.message })
+      )
+      return { id, file, upload, status: "uploading" }
+    })
+    setAttachments((current) => [...current, ...added])
+  }
+
   function send(text: string) {
     const prompt = text.trim()
     if (!prompt || isPending) return
 
-    setDraft("")
-    setFiles([])
-    setMinimized(false)
-    // The files only show in the chat: the server can't read them yet.
-    setMessages((current) => [
-      ...current,
-      { id: crypto.randomUUID(), role: "user", text: prompt, files },
-    ])
-    agent.addMessage({ id: crypto.randomUUID(), role: "user", content: prompt })
-    run({ status: "cancelled" }, thinkingStep())
+    startTransition(async () => {
+      let documents: string[]
+      try {
+        // The whole queue, so a new browser's first run never races an upload
+        // for its cookie.
+        await uploads.current
+        documents = await Promise.all(attachments.map(({ upload }) => upload))
+      } catch {
+        // The failed file's chip says so, and the message stays in the box.
+        return
+      }
+      setDraft("")
+      setAttachments([])
+      setMinimized(false)
+      setMessages((current) => [
+        ...current,
+        {
+          id: crypto.randomUUID(),
+          role: "user",
+          text: prompt,
+          files: attachments.map(({ file }) => file),
+        },
+      ])
+      agent.addMessage({
+        id: crypto.randomUUID(),
+        role: "user",
+        content: prompt,
+      })
+      run({ status: "cancelled" }, thinkingStep(), documents)
+    })
   }
 
   function answerRemoval(approved: boolean) {
@@ -112,8 +164,12 @@ function AgentPanel({
 
   // Runs the agent and logs its work in the chat, starting with `firstStep`.
   // The client refuses to while a question about removals is open, so every
-  // run answers it.
-  function run(answer: Omit<ResumeEntry, "interruptId">, firstStep: Step) {
+  // run answers it. `documents` are the ids of the files sent with it.
+  function run(
+    answer: Omit<ResumeEntry, "interruptId">,
+    firstStep: Step,
+    documents: string[] = []
+  ) {
     const resume = agent.pendingInterrupts.map(({ id }) => ({
       interruptId: id,
       ...answer,
@@ -147,7 +203,11 @@ function AgentPanel({
     startTransition(async () => {
       try {
         await agent.runAgent(
-          { context: readSelection(flow), resume, forwardedProps: { edits } },
+          {
+            context: readSelection(flow),
+            resume,
+            forwardedProps: { edits, documents },
+          },
           {
             onStepStartedEvent: () => {
               wereEditsRead = true
@@ -198,7 +258,13 @@ function AgentPanel({
             onCustomEvent: ({ event }) => {
               if (event.name === "chat_title") setTitle(event.value as string)
               if (event.name === "work_step") show(event.value as Step)
-              if (event.name === "chat_expired") add("warning", EXPIRED)
+              if (event.name === "chat_expired")
+                add(
+                  "warning",
+                  messages.some((m) => m.role === "user" && m.files.length)
+                    ? `${EXPIRED} Attach its files again.`
+                    : EXPIRED
+                )
               if (event.name !== "context_usage") return
               const usage = event.value as ContextUsage
               setContextUsed(usage.used / usage.window)
@@ -309,7 +375,9 @@ function AgentPanel({
                 ))}
             </div>
             {/* Room for the docked message box, which sits over the panel. */}
-            <div className={cn("shrink-0", files.length ? "h-43" : "h-34")} />
+            <div
+              className={cn("shrink-0", attachments.length ? "h-43" : "h-34")}
+            />
           </div>
         </div>
       </aside>
@@ -317,8 +385,11 @@ function AgentPanel({
       <AgentComposer
         draft={draft}
         onDraftChange={setDraft}
-        files={files}
-        onFilesChange={setFiles}
+        attachments={attachments}
+        onAttach={attach}
+        onRemove={(id) =>
+          setAttachments((current) => current.filter((a) => a.id !== id))
+        }
         onSend={() => send(draft)}
         busy={isPending}
         minimized={minimized}
@@ -370,10 +441,43 @@ function thinkingStep(thoughts = "") {
 }
 
 function toolStep(id: string, name: string, args: Record<string, unknown>) {
-  if (name !== "find_plot")
-    return startStep("tool", `Using ${name}`, `Used ${name}`, id)
-  const plot = `the plot of ${String(args.title)}`
-  return startStep("plot", `Reading ${plot}`, `Read ${plot}`, id)
+  if (name === "find_plot") {
+    const plot = `the plot of ${String(args.title)}`
+    return startStep("plot", `Reading ${plot}`, `Read ${plot}`, id)
+  }
+  if (name === "read_document") {
+    const lines = `${String(args.document)}, lines ${String(args.start_line)} to ${String(args.end_line)}`
+    return startStep("plot", `Reading ${lines}`, `Read ${lines}`, id)
+  }
+  if (name === "search_document") {
+    const search = `${String(args.document)} for “${String(args.pattern)}”`
+    return startStep("tool", `Searching ${search}`, `Searched ${search}`, id)
+  }
+  return startStep("tool", `Using ${name}`, `Used ${name}`, id)
+}
+
+// Uploads a file to a chat, and returns its document id. It throws with a
+// message for the user.
+async function uploadFile(file: File, threadId: string) {
+  const failed = `Couldn't attach ${file.name}`
+  const response = await fetch(
+    `${DOCUMENTS_URL}?thread_id=${encodeURIComponent(threadId)}`,
+    {
+      method: "POST",
+      credentials: "include",
+      headers: {
+        "Content-Type": "application/octet-stream",
+        // A header takes Latin-1 only.
+        "X-File-Name": encodeURIComponent(file.name),
+      },
+      body: file,
+    }
+  ).catch(() => {
+    throw new Error(`${failed}. Try again.`)
+  })
+  const body = await response.json().catch(() => ({}))
+  if (!response.ok) throw new Error(`${failed}: ${body.detail ?? "Try again."}`)
+  return body.id as string
 }
 
 export { AgentPanel }

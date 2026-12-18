@@ -1,11 +1,11 @@
-"""Cap the model calls a day of each user, each IP and the whole app."""
+"""Cap a day's use, such as model calls, of each user, each IP and the whole app."""
 
 from collections import Counter
 from datetime import date
 
 
 class DailyLimits:
-    """Count model calls per user, per IP and in total, for one day.
+    """Count use per user, per IP and in total, for one day.
 
     Not thread-safe: callers hold a lock.
     """
@@ -14,9 +14,9 @@ class DailyLimits:
         """Set the limits.
 
         Args:
-            per_user: Calls a day for one user.
-            per_ip: Calls a day from one IP.
-            total: Calls a day for everyone.
+            per_user: Use a day for one user.
+            per_ip: Use a day from one IP.
+            total: Use a day for everyone.
         """
         self._per_user = per_user
         self._per_ip = per_ip
@@ -31,11 +31,11 @@ class DailyLimits:
             self._counts[key] >= limit for key, limit in self._list_keys(user_id, ip)
         )
 
-    def add_calls(self, user_id: str, ip: str, calls: int) -> None:
-        """Add a run's model calls to its user's, its IP's and the total."""
+    def add_use(self, user_id: str, ip: str, amount: int) -> None:
+        """Add use, such as a run's model calls, to its user, IP and the total."""
         self._start_day()
         for key, _ in self._list_keys(user_id, ip):
-            self._counts[key] += calls
+            self._counts[key] += amount
 
     def _list_keys(self, user_id: str, ip: str) -> list[tuple[str, int]]:
         """Return each counter's key and its limit."""

@@ -3,8 +3,11 @@
 import json
 import time
 from collections.abc import Callable, Iterator
+from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
+import httpx2
 import pytest
 from fastapi.testclient import TestClient
 
@@ -860,3 +863,128 @@ def test_agent_refuses_second_run_in_running_chat(
     assert during_run == [409]
     assert first.status_code == 200
     assert after_run.status_code == 200
+
+
+def _upload(
+    client: TestClient, name: str = "novel.txt", thread_id: str = "chat-1"
+) -> httpx2.Response:
+    """Upload a two-paragraph text to a chat."""
+    return client.post(
+        "/documents",
+        params={"thread_id": thread_id},
+        headers={"X-File-Name": quote(name)},
+        content=b"It was dark.\n\nThen light came.",
+    )
+
+
+def test_attached_document_is_noted_and_read(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The model is told of the file, and its tool reads the file's lines."""
+    name = "Café – notes.txt"
+    read = ToolCall(
+        id="call-1",
+        name="read_document",
+        arguments={"document": name, "start_line": 1, "end_line": 2},
+    )
+    replies = [ChatResponse(tool_calls=[read]), ChatResponse(text="Done.")]
+    seen: list[list[Message]] = []
+
+    def reply(messages: list[Message]) -> ChatResponse:
+        seen.append(messages)
+        return replies.pop(0)
+
+    client = _serve_scripted_agent(monkeypatch, reply, documents_dir=tmp_path)
+    uploaded = _upload(client, name)
+    document = uploaded.json()
+    _stream_run(client, forwardedProps={"documents": [document["id"]]})
+
+    assert "user" in uploaded.cookies
+    assert document == {
+        "id": document["id"],
+        "name": name,
+        "lines": 2,
+        "words": 6,
+        "tokens": 7,
+    }
+    assert seen[0][0].text == (
+        f"[Attached]\n- `{name}`: 2 lines, about 6 words\n"
+        "Use search_document and read_document to find what the user asks in "
+        "these documents, not find_plot. Give the line numbers you read."
+    )
+    result = seen[1][-1].tool_result
+    assert result is not None
+    assert "1| It was dark.\n2| Then light came." in result.output
+
+
+def test_upload_refuses_wrong_type_and_size(tmp_path: Path) -> None:
+    """A type the app cannot read, and a file over the limit, are not saved."""
+    client = _make_client(make_settings(documents_dir=tmp_path, document_max_bytes=10))
+
+    wrong = _upload(client, "notes.docx")
+    big = _upload(client)
+    streamed = client.post(
+        "/documents",
+        params={"thread_id": "chat-1"},
+        headers={"X-File-Name": "a.txt"},
+        content=iter([b"x" * 6, b"x" * 6]),
+    )
+
+    assert (wrong.status_code, big.status_code, streamed.status_code) == (
+        415,
+        413,
+        413,
+    )
+    assert wrong.json()["detail"] == "You can only add .txt, .md, .epub, .pdf files."
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_upload_past_daily_limit_is_refused(tmp_path: Path) -> None:
+    """Past a user's bytes for the day, an upload is refused. Others still upload."""
+    client = _make_client(
+        make_settings(documents_dir=tmp_path, daily_upload_bytes_per_user=5)
+    )
+    other = TestClient(client.app)
+
+    assert _upload(client).status_code == 200
+    refused = _upload(client)
+
+    assert refused.status_code == 429
+    assert refused.json()["detail"] == "Too many uploads today. Try again tomorrow."
+    assert _upload(other).status_code == 200
+
+
+def test_document_of_another_user_or_chat_is_not_found(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A document id works only for its own user and chat."""
+    _record_sessions(monkeypatch)
+    client = _make_client(make_settings(documents_dir=tmp_path))
+    other = TestClient(client.app)
+    props = {"forwardedProps": {"documents": [_upload(client).json()["id"]]}}
+
+    def run(client: TestClient, thread_id: str) -> int:
+        body = {**_run_input(), "threadId": thread_id, **props}
+        return client.post("/agent", json=body).status_code
+
+    assert run(other, "chat-1") == 404
+    assert run(client, "chat-2") == 404
+    assert run(client, "chat-1") == 200
+
+
+def test_idle_chat_loses_its_documents(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Dropping an idle chat deletes its old files, but not one just uploaded."""
+    _record_sessions(monkeypatch)
+    client = _make_client(make_settings(documents_dir=tmp_path, session_idle_minutes=1))
+
+    old = _upload(client).json()["id"]
+    _stream_run(client, forwardedProps={"documents": [old]})
+    now = time.time()
+    monkeypatch.setattr(time, "time", lambda: now + 120)
+    new = _upload(client).json()["id"]
+    _stream_run(client, forwardedProps={"documents": [new]})
+
+    [user] = tmp_path.iterdir()
+    assert [folder.name for folder in user.iterdir()] == [new]

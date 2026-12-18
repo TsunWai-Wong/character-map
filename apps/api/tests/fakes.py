@@ -1,7 +1,9 @@
 """Helpers shared by the tests."""
 
 import json
+import tempfile
 from collections.abc import Callable, Iterator
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -61,6 +63,8 @@ def make_settings(**overrides: Any) -> Settings:
     Returns:
         The settings.
     """
+    # A new folder, so no test reads or deletes the real documents.
+    overrides.setdefault("documents_dir", Path(tempfile.mkdtemp()))
     return Settings(
         app_user_agent="gen-ui-tests",
         wikipedia_api_url="https://{wiki}.wikipedia.test/api.php",

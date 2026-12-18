@@ -1,10 +1,13 @@
 """Serve the character-graph agent over HTTP."""
 
+import asyncio
 import logging
 import threading
 import time
 from collections.abc import Callable, Iterator, Mapping
+from pathlib import PurePosixPath
 from queue import Queue
+from urllib.parse import unquote
 
 from ag_ui.core import (
     PROTOCOL_VERSION,
@@ -24,7 +27,7 @@ from ag_ui.core import (
 from ag_ui.encoder import EventEncoder
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel
 
 from agent.agent import Agent
@@ -41,6 +44,8 @@ from src.daily_limits import DailyLimits
 from src.main import build_agent
 from src.services import build_services
 from src.services.characters import CharacterService
+from src.services.document_store import DOCUMENT_ATTACHED, DocumentMeta
+from src.services.document_text import DocumentError, extract_text
 from src.user_cookie import make_user, read_user
 
 logger = logging.getLogger(__name__)
@@ -73,8 +78,10 @@ def create_app(agent: Agent, settings: Settings) -> FastAPI:
         allow_methods=["POST"],
         allow_headers=["*"],
     )
-    photos = build_services(settings).characters
+    services = build_services(settings)
+    photos, documents = services.characters, services.documents
     secret = settings.cookie_secret.get_secret_value()
+    idle_seconds = settings.session_idle_minutes * 60
     sessions: dict[tuple[str, str], Session] = {}
     running_chats: set[tuple[str, str]] = set()
     limits = DailyLimits(
@@ -82,7 +89,58 @@ def create_app(agent: Agent, settings: Settings) -> FastAPI:
         settings.daily_model_calls_per_ip,
         settings.daily_model_calls_total,
     )
+    # Only the upload route uses it, on the event loop's one thread.
+    upload_limits = DailyLimits(
+        settings.daily_upload_bytes_per_user,
+        settings.daily_upload_bytes_per_ip,
+        settings.daily_upload_bytes_total,
+    )
     lock = threading.Lock()
+
+    @app.post("/documents")
+    async def upload_document(thread_id: str, request: Request) -> JSONResponse:
+        """Save a file attached to a chat, and return its id and size.
+
+        The body is the file, and the X-File-Name header its URL-encoded name.
+        """
+        user_id = read_user(request.cookies.get("user"), secret)
+        cookie = None
+        if user_id is None:
+            user_id, cookie = make_user(secret)
+        ip = request.client.host if request.client else ""
+        if upload_limits.is_over(user_id, ip):
+            raise HTTPException(429, "Too many uploads today. Try again tomorrow.")
+        name = unquote(request.headers.get("x-file-name", "")).strip()
+        if not name:
+            raise HTTPException(422, "The file has no name.")
+        types = settings.document_types
+        if PurePosixPath(name).suffix.lower() not in types:
+            raise HTTPException(415, f"You can only add {', '.join(types)} files.")
+
+        max_bytes = settings.document_max_bytes
+        too_big = HTTPException(413, f"The file is over {max_bytes // 1_000_000} MB.")
+        if int(request.headers.get("content-length", 0)) > max_bytes:
+            raise too_big
+        body = bytearray()
+        async for chunk in request.stream():
+            body += chunk
+            if len(body) > max_bytes:
+                raise too_big
+        data = bytes(body)
+        upload_limits.add_use(user_id, ip, len(data))
+
+        try:
+            lines = await asyncio.to_thread(extract_text, name, data, settings)
+        except DocumentError as error:
+            raise HTTPException(422, str(error)) from error
+        meta = await asyncio.to_thread(
+            documents.save_document, user_id, thread_id, name, data, lines
+        )
+        response = JSONResponse(
+            meta.model_dump(include={"id", "name", "lines", "words", "tokens"})
+        )
+        _set_cookie(response, cookie, settings)
+        return response
 
     @app.post("/agent")
     def run_agent(run: RunAgentInput, request: Request) -> StreamingResponse:
@@ -100,10 +158,17 @@ def create_app(agent: Agent, settings: Settings) -> FastAPI:
         question = _read_question(run)
         if not question:
             raise HTTPException(status_code=422, detail="No user message to answer.")
+        attached: list[DocumentMeta] = []
+        for document_id in (run.forwarded_props or {}).get("documents", []):
+            meta = documents.load_meta(user_id, str(document_id))
+            if meta is None or meta.thread_id != run.thread_id:
+                raise HTTPException(status_code=404, detail="Document not found.")
+            attached.append(meta)
 
         events: Queue[BaseEvent | None] = Queue()
         with lock:
-            _drop_idle(sessions, running_chats, settings.session_idle_minutes * 60)
+            _drop_idle(sessions, running_chats, idle_seconds)
+            documents.delete_old(set(sessions), time.time() - idle_seconds)
             if chat in running_chats:
                 raise HTTPException(
                     status_code=409, detail="This chat already has a run going."
@@ -146,7 +211,15 @@ def create_app(agent: Agent, settings: Settings) -> FastAPI:
             """Run to the end, even if the client stops listening."""
             try:
                 _stream_run(
-                    agent, photos, session, run, question, expired, events.put, naming
+                    agent,
+                    photos,
+                    session,
+                    run,
+                    question,
+                    attached,
+                    expired,
+                    events.put,
+                    naming,
                 )
             finally:
                 calls = session.event_store.count_events("model_call") - calls_before
@@ -155,7 +228,7 @@ def create_app(agent: Agent, settings: Settings) -> FastAPI:
                     calls += 1
                 with lock:
                     running_chats.discard(chat)
-                    limits.add_calls(user_id, ip, calls)
+                    limits.add_use(user_id, ip, calls)
                 events.put(None)
 
         threading.Thread(target=drive_run, daemon=True).start()
@@ -205,6 +278,18 @@ def _send_events(
     response = StreamingResponse(
         _encode_events(events, encoder), media_type=encoder.get_content_type()
     )
+    _set_cookie(response, cookie, settings)
+    return response
+
+
+def _set_cookie(response: Response, cookie: str | None, settings: Settings) -> None:
+    """Set the user cookie on a response, if the user is new.
+
+    Args:
+        response: The response.
+        cookie: The new user's cookie value, or None to keep the one sent.
+        settings: Application settings.
+    """
     if cookie:
         response.set_cookie(
             "user",
@@ -214,7 +299,6 @@ def _send_events(
             httponly=True,
             samesite="lax",
         )
-    return response
 
 
 def _read_question(run: RunAgentInput) -> str:
@@ -277,6 +361,7 @@ def _stream_run(
     session: Session,
     run: RunAgentInput,
     question: str,
+    attached: list[DocumentMeta],
     expired: bool,
     emit: Callable[[BaseEvent], None],
     naming: threading.Thread | None,
@@ -289,6 +374,7 @@ def _stream_run(
         session: The chat's session.
         run: The run's input.
         question: The user's message.
+        attached: The documents attached to the message.
         expired: The server forgot the chat's earlier messages.
         emit: Receives each event.
         naming: Titles the chat alongside the run. None keeps its title.
@@ -311,7 +397,9 @@ def _stream_run(
         if _answer_interrupts(agent, photos, session, run, graph, emit):
             end = RunFinishedEvent(thread_id=run.thread_id, run_id=run.run_id)
         else:
-            state = _ask_agent(agent, photos, session, run, question, graph, emit)
+            state = _ask_agent(
+                agent, photos, session, run, question, attached, graph, emit
+            )
             end = RunFinishedEvent(
                 thread_id=run.thread_id,
                 run_id=run.run_id,
@@ -385,6 +473,7 @@ def _ask_agent(
     session: Session,
     run: RunAgentInput,
     question: str,
+    attached: list[DocumentMeta],
     graph: GraphState,
     emit: Callable[[BaseEvent], None],
 ) -> RunState:
@@ -396,14 +485,24 @@ def _ask_agent(
         session: The chat's session.
         run: The run's input.
         question: The user's message.
+        attached: The documents attached to the message.
         graph: The graph on the board.
         emit: Receives each event.
 
     Returns:
         The finished run.
     """
-    note = _write_note(session, run, graph)
+    note = _write_note(session, run, graph, attached)
     state = session.begin_run(question)
+    for meta in attached:
+        # The document tools find the chat's documents on its log.
+        state.append_event(
+            "run",
+            DOCUMENT_ATTACHED,
+            key=meta.id,
+            name=meta.name,
+            user_id=session.user_id,
+        )
     state.shared_state = graph
     known = set(graph.characters)
     if note:
@@ -449,16 +548,23 @@ def _build_interrupt(
     )
 
 
-def _write_note(session: Session, run: RunAgentInput, graph: GraphState) -> str:
+def _write_note(
+    session: Session,
+    run: RunAgentInput,
+    graph: GraphState,
+    attached: list[DocumentMeta],
+) -> str:
     """Tell the model what the graph alone does not show.
 
     That is what the panel adds as context, such as the selected cards, each
-    edit since the last message, and the last answer's blocks that were skipped.
+    edit since the last message, the last answer's blocks that were skipped,
+    and the documents attached to the message.
 
     Args:
         session: The chat's session, before this run begins.
         run: The run's input. The panel sends the edits in its forwarded props.
         graph: The graph on the board now.
+        attached: The documents attached to the message.
 
     Returns:
         The note, or an empty string when there is nothing to tell.
@@ -479,7 +585,20 @@ def _write_note(session: Session, run: RunAgentInput, graph: GraphState) -> str:
     ):
         if lines:
             parts.append("\n- ".join([f"{heading}:", *lines]))
-    return "\n".join(["[Board update]", *parts]) if parts else ""
+    notes = ["\n".join(["[Board update]", *parts])] if parts else []
+    if attached:
+        files = "".join(
+            f"\n- `{meta.name}`: {meta.lines:,} lines, about "
+            f"{round(meta.words, -3) if meta.words >= 1000 else meta.words:,} words"
+            for meta in attached
+        )
+        # The prompt still says to call find_plot first. #21 moves this into it.
+        notes.append(
+            f"[Attached]{files}\nUse search_document and read_document to find "
+            "what the user asks in these documents, not find_plot. Give the line "
+            "numbers you read."
+        )
+    return "\n\n".join(notes)
 
 
 def _add_photos(

@@ -41,7 +41,7 @@ def build_agent(settings: Settings) -> Agent:
     prompts = PromptRegistry(settings.prompts_dir)
     llm = LLMService(settings)
     tools = ToolRegistry()
-    register_all(tools, build_services(settings))
+    register_all(tools, build_services(settings), settings)
 
     middleware = (
         MiddlewareRegistry()

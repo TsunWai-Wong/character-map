@@ -152,6 +152,23 @@ class Settings(BaseSettings):
     daily_model_calls_per_user: PositiveInt
     daily_model_calls_per_ip: PositiveInt
     daily_model_calls_total: PositiveInt
+    daily_upload_bytes_per_user: PositiveInt
+    daily_upload_bytes_per_ip: PositiveInt
+    daily_upload_bytes_total: PositiveInt
+
+    # From config.toml: documents the user attaches
+    documents_dir: Path
+    document_types: list[NonBlankStr]
+    document_max_bytes: PositiveInt
+    document_encodings: list[NonBlankStr]
+    document_paragraph_max_chars: PositiveInt
+    # At least 2, to show the first and the last match.
+    document_search_hits_max: Annotated[int, Field(ge=2)]
+    document_search_context_chars: PositiveInt
+    epub_max_unzipped_bytes: PositiveInt
+    pdf_min_chars_per_page: PositiveInt
+    pdf_margin_lines: PositiveInt
+    pdf_margin_min_share: Fraction
 
     # From config.toml: guardrails
     guard_injection_threshold: Probability

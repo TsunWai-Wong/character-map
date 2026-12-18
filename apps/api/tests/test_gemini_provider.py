@@ -23,7 +23,8 @@ from tests.fakes import make_settings
 def test_tool_schemas_are_valid_declarations() -> None:
     """Each movie tool's schema validates as a Gemini function declaration."""
     registry = ToolRegistry()
-    register_all(registry, build_services(make_settings()))
+    settings = make_settings()
+    register_all(registry, build_services(settings), settings)
     for schema in registry.get_schemas():
         declaration = types.FunctionDeclaration.model_validate(
             GeminiProvider._build_declaration(schema)
@@ -36,7 +37,8 @@ def test_tool_schemas_are_valid_declarations() -> None:
 def test_config_sends_tools_with_answer_schema() -> None:
     """One request carries both the tools and the block schema, as JSON Schema."""
     registry = ToolRegistry()
-    register_all(registry, build_services(make_settings()))
+    settings = make_settings()
+    register_all(registry, build_services(settings), settings)
     provider = GeminiProvider(make_settings(gemini_api_key="test-key"), timeout=None)
 
     config = types.GenerateContentConfig(

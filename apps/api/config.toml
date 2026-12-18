@@ -83,6 +83,32 @@ session_idle_minutes = 180
 daily_model_calls_per_user = 150
 daily_model_calls_per_ip = 450
 daily_model_calls_total = 800
+# Bytes uploaded a day, counting refused files. A novel as .txt is about 0.7 MB.
+daily_upload_bytes_per_user = 100000000
+daily_upload_bytes_per_ip = 300000000
+daily_upload_bytes_total = 1000000000
+
+# Documents the user attaches. A document is deleted with its chat.
+documents_dir = ".data/documents"
+# The types and size must match FILE_TYPES and MAX_FILE_MB in
+# apps/web/app/attach-menu.tsx.
+document_types = [".txt", ".md", ".epub", ".pdf"]
+document_max_bytes = 20000000
+# Text that is not UTF-8 is decoded as the best fit of these.
+document_encodings = ["utf_16", "cp1252", "big5", "gb18030", "cp932", "euc_kr"]
+# A longer paragraph is split at sentence ends. A novel has few this long.
+document_paragraph_max_chars = 3000
+document_search_hits_max = 25
+# How much of a line search_document shows around its match.
+document_search_context_chars = 150
+# Stops a small EPUB that unzips to gigabytes.
+epub_max_unzipped_bytes = 100000000
+# A PDF with less text a page is taken for a scan.
+pdf_min_chars_per_page = 100
+# A line among the first or last few of a page is a header or footer if it
+# repeats on this share of the pages. Digits count as the same.
+pdf_margin_lines = 2
+pdf_margin_min_share = 0.5
 
 # Models. These are the defaults for each entry of LLM_CHAIN.
 llm_max_attempts = 3

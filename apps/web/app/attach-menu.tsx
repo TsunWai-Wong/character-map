@@ -8,6 +8,7 @@ import {
   PopoverTrigger,
 } from "@workspace/ui/components/popover"
 
+// Must match document_types and document_max_bytes in apps/api/config.toml.
 const FILE_TYPES = [".txt", ".md", ".epub", ".pdf"]
 const MAX_FILE_MB = 20
 const REFUSED_TEXT = `You can only add ${FILE_TYPES.join(", ")} files, up to ${MAX_FILE_MB} MB each.`

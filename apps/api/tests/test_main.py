@@ -14,7 +14,7 @@ MIDDLEWARE = ("StepBudget", "TieredApproval", "ToolResultSanitizer", "ContextBud
 def test_build_agent_composes_tools_and_middleware() -> None:
     """The tool and the four guards register; the input guard needs a decider."""
     agent = build_agent(make_settings())
-    assert set(agent.tools.tools) == {"find_plot"}
+    assert set(agent.tools.tools) == {"find_plot", "read_document", "search_document"}
     stack = agent.middleware.describe_stack()
     assert all(name in stack for name in MIDDLEWARE)
     assert "InputGuard" not in stack

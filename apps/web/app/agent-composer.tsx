@@ -9,6 +9,7 @@ import { AttachMenu, isAllowed, REFUSED_TEXT } from "./attach-menu"
 import { ContextRing } from "./context-ring"
 import { FileChip } from "./file-chip"
 import { MessageBar } from "./message-bar"
+import type { Attachment } from "./types"
 
 // Content that changes with the layout fades out at once, then back in once
 // the box has nearly finished moving.
@@ -26,8 +27,9 @@ const PLACEHOLDER = "Ask about this graph…"
 function AgentComposer({
   draft,
   onDraftChange,
-  files,
-  onFilesChange,
+  attachments,
+  onAttach,
+  onRemove,
   onSend,
   busy,
   minimized,
@@ -35,8 +37,9 @@ function AgentComposer({
 }: {
   draft: string
   onDraftChange: (draft: string) => void
-  files: File[]
-  onFilesChange: (files: File[]) => void
+  attachments: Attachment[]
+  onAttach: (files: File[]) => void
+  onRemove: (id: string) => void
   onSend: () => void
   busy: boolean
   minimized: boolean
@@ -50,9 +53,14 @@ function AgentComposer({
   const [menuOver, setMenuOver] = useState<"pill" | "box" | null>(null)
   // When files were last refused, or 0.
   const [refusedAt, setRefusedAt] = useState(0)
+  // The failed uploads whose message was closed.
+  const [closedIds, setClosedIds] = useState<string[]>([])
+  const failed = attachments.find(
+    ({ id, status }) => status === "failed" && !closedIds.includes(id)
+  )
   const formRef = useRef<HTMLFormElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
-  const hasFiles = files.length > 0
+  const hasFiles = attachments.length > 0
   const pill =
     minimized &&
     !draft &&
@@ -61,7 +69,7 @@ function AgentComposer({
 
   function addFiles(picked: File[]) {
     const allowed = picked.filter(isAllowed)
-    onFilesChange([...files, ...allowed])
+    if (allowed.length) onAttach(allowed)
     if (allowed.length < picked.length) setRefusedAt(Date.now())
     textareaRef.current?.focus()
   }
@@ -107,13 +115,12 @@ function AgentComposer({
         >
           {hasFiles && (
             <div className="mb-2 no-scrollbar flex shrink-0 gap-1.5 overflow-x-auto">
-              {files.map((file, index) => (
+              {attachments.map(({ id, file, status }) => (
                 <FileChip
-                  key={index}
+                  key={id}
                   file={file}
-                  onRemove={() =>
-                    onFilesChange(files.filter((other) => other !== file))
-                  }
+                  status={status}
+                  onRemove={() => onRemove(id)}
                 />
               ))}
             </div>
@@ -145,7 +152,12 @@ function AgentComposer({
               type="submit"
               size="icon"
               aria-label="Send"
-              disabled={!draft.trim() || busy}
+              // A failed file must be removed first.
+              disabled={
+                !draft.trim() ||
+                busy ||
+                attachments.some(({ status }) => status === "failed")
+              }
               className="rounded-full"
             >
               <ArrowUp />
@@ -166,13 +178,21 @@ function AgentComposer({
           )}
         />
       </form>
-      {refusedAt > 0 && (
+      {refusedAt > 0 ? (
         <MessageBar
           // A new refusal starts its time again.
           key={refusedAt}
           text={REFUSED_TEXT}
           onClose={() => setRefusedAt(0)}
         />
+      ) : (
+        failed && (
+          <MessageBar
+            key={failed.id}
+            text={failed.error ?? ""}
+            onClose={() => setClosedIds([...closedIds, failed.id])}
+          />
+        )
       )}
     </>
   )
