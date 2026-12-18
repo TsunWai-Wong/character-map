@@ -75,11 +75,74 @@ chat_title_max_chars = 40
 # Per attempt. The run stays open until the title arrives or fails.
 chat_title_timeout_seconds = 10.0
 
+# Users. The cookie only has to outlive a chat and a day of limits.
+cookie_max_age_seconds = 604800
+# A chat with no activity for this long is dropped.
+session_idle_minutes = 180
+# Model calls a day. The free tier allows 500 a day for each model in the chain.
+daily_model_calls_per_user = 150
+daily_model_calls_per_ip = 450
+daily_model_calls_total = 800
+# Bytes uploaded a day, counting refused files. A novel as .txt is about 0.7 MB.
+daily_upload_bytes_per_user = 100000000
+daily_upload_bytes_per_ip = 300000000
+daily_upload_bytes_total = 1000000000
+
+# Documents the user attaches. A document is deleted with its chat.
+documents_dir = ".data/documents"
+# How often idle chats and their documents are deleted.
+cleanup_interval_seconds = 600.0
+# The types and size must match FILE_TYPES and MAX_FILE_MB in
+# apps/web/app/attach-menu.tsx.
+document_types = [".txt", ".md", ".epub", ".pdf"]
+document_max_bytes = 20000000
+# The most a document may have in all. One reader call takes one part of it.
+document_max_tokens = 600000
+# The size of a part. The free tier allows 250K input tokens a minute, and the
+# estimate may be a third low, so a part leaves room for that, for the
+# instruction and for the notes.
+document_chunk_tokens = 150000
+# The least time from the end of a reader call to the start of the next. 0 on a
+# paid tier.
+document_chunk_interval_seconds = 60.0
+# Tokens for each character of a script, and for each line (its number). latin is
+# ASCII, Latin, Greek, Cyrillic and Devanagari. dense is Chinese, Japanese and
+# Korean. other is the rest, such as Arabic and Thai. Against Gemini's counts of
+# 11 languages, the estimate was 0.9 to 1.3 of the real number.
+document_token_factors = { latin = 0.25, dense = 0.9, other = 0.45, line = 6 }
+# The estimate divided by Gemini's count was 0.95 at its lowest and 1.32 at its
+# highest. A document whose estimate is within that range of the limit may be on
+# either side of it, so Gemini counts it. Others are decided by the estimate.
+document_estimate_low = 0.95
+document_estimate_high = 1.32
+# Text that is not UTF-8 is decoded as the best fit of these.
+document_encodings = ["utf_16", "cp1252", "big5", "gb18030", "cp932", "euc_kr"]
+# A longer paragraph is split at sentence ends. A novel has few this long.
+document_paragraph_max_chars = 3000
+document_search_hits_max = 25
+# How much of a line search_document shows around its match.
+document_search_context_chars = 150
+# The notes a reader writes on a document, or on one part of it. A long document
+# has the notes of every part, and they go on every model call.
+document_summary_max_words = 1500
+# A second step would send the whole part again.
+document_reader_max_steps = 1
+# Stops a small EPUB that unzips to gigabytes.
+epub_max_unzipped_bytes = 100000000
+# A PDF with less text a page is taken for a scan.
+pdf_min_chars_per_page = 100
+# A line among the first or last few of a page is a header or footer if it
+# repeats on this share of the pages. Digits count as the same.
+pdf_margin_lines = 2
+pdf_margin_min_share = 0.5
+
 # Models. These are the defaults for each entry of LLM_CHAIN.
 llm_max_attempts = 3
 llm_timeout_seconds = 60.0
 # Input tokens that trigger summarizing older runs, with the threshold below.
-llm_token_budget = 128000
+# The free tier allows 250K input tokens a minute for each model. Three calls
+# at 80% of 96,000 stay under it.
+llm_token_budget = 96000
 llm_backoff_seconds = 2.0
 # How long a model rests after a 429 or after running out of attempts.
 llm_unavailable_rest_seconds = 60.0

@@ -57,3 +57,5 @@ next-env.d.ts
 
 # local reference material
 _reference/
+
+data/

@@ -1,12 +1,18 @@
 """Serve the character-graph agent over HTTP."""
 
+import asyncio
 import logging
 import threading
-from collections.abc import Callable, Iterator, Mapping
+import time
+from collections.abc import AsyncIterator, Callable, Iterator, Mapping
+from contextlib import asynccontextmanager
+from pathlib import PurePosixPath
 from queue import Queue
+from urllib.parse import unquote
 
 from ag_ui.core import (
     PROTOCOL_VERSION,
+    AssistantMessage,
     BaseEvent,
     CustomEvent,
     Interrupt,
@@ -20,9 +26,9 @@ from ag_ui.core import (
     UserMessage,
 )
 from ag_ui.encoder import EventEncoder
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel
 
 from agent.agent import Agent
@@ -30,14 +36,18 @@ from agent.event_store import AGENT_MESSAGE, INJECTED_MESSAGE, RunState
 from agent.llm_service import LLMService
 from agent.monitoring import setup_tracing
 from agent.prompts import PromptRegistry
-from agent.providers import AllModelsFailed
+from agent.providers import AllModelsFailed, ErrorClass, ReplyBroken, classify_error
 from agent.session import Session
 from gen_ui.graph import Character, Edit, GraphState, Group, describe_edits
 from gen_ui.stream import UiStream
 from src.config import NonBlankStr, Settings
+from src.daily_limits import DailyLimits
 from src.main import build_agent
 from src.services import build_services
 from src.services.characters import CharacterService
+from src.services.document_store import DOCUMENT_ATTACHED, DocumentMeta
+from src.services.document_text import DocumentError, check_size, extract_text
+from src.user_cookie import make_user, read_user
 
 logger = logging.getLogger(__name__)
 
@@ -51,7 +61,8 @@ class ChatTitle(BaseModel):
 def create_app(agent: Agent, settings: Settings) -> FastAPI:
     """Build the app around an agent.
 
-    Sessions live in memory, so they end when the server stops.
+    Sessions live in memory, so they end when the server stops or the chat is
+    idle too long.
 
     Args:
         agent: The agent that answers each message.
@@ -60,63 +71,274 @@ def create_app(agent: Agent, settings: Settings) -> FastAPI:
     Returns:
         The app.
     """
-    app = FastAPI()
+    services = build_services(settings)
+    photos, documents = services.characters, services.documents
+    secret = settings.cookie_secret.get_secret_value()
+    idle_seconds = settings.session_idle_minutes * 60
+    sessions: dict[tuple[str, str], Session] = {}
+    running_chats: set[tuple[str, str]] = set()
+    limits = DailyLimits(
+        settings.daily_model_calls_per_user,
+        settings.daily_model_calls_per_ip,
+        settings.daily_model_calls_total,
+    )
+    # Only the upload route uses it, on the event loop's one thread.
+    upload_limits = DailyLimits(
+        settings.daily_upload_bytes_per_user,
+        settings.daily_upload_bytes_per_ip,
+        settings.daily_upload_bytes_total,
+    )
+    lock = threading.Lock()
+
+    def delete_idle() -> None:
+        """Forget the idle chats, and delete the old documents of gone chats."""
+        with lock:
+            _drop_idle(sessions, running_chats, idle_seconds)
+            documents.delete_old(set(sessions), time.time() - idle_seconds)
+
+    async def clean_up() -> None:
+        """Delete what is idle, at the start and then at each interval."""
+        while True:
+            try:
+                await asyncio.to_thread(delete_idle)
+            except OSError:
+                logger.exception("Could not delete old documents.")
+            await asyncio.sleep(settings.cleanup_interval_seconds)
+
+    @asynccontextmanager
+    async def run_cleanup(app: FastAPI) -> AsyncIterator[None]:
+        """Clean up for as long as the app runs."""
+        task = asyncio.create_task(clean_up())
+        yield
+        task.cancel()
+
+    app = FastAPI(lifespan=run_cleanup)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,
-        allow_methods=["POST"],
+        allow_credentials=True,
+        allow_methods=["POST", "DELETE"],
         allow_headers=["*"],
     )
-    photos = build_services(settings).characters
-    sessions: dict[str, Session] = {}
-    running_chats: set[str] = set()
-    lock = threading.Lock()
+
+    def read_file(name: str, data: bytes) -> list[str]:
+        """Extract a file's paragraphs, and refuse it if it is too long.
+
+        Near the limit, Gemini counts the tokens, so it runs off the event loop.
+        """
+        lines = extract_text(name, data, settings)
+        check_size(lines, settings, agent.llm.count_tokens)
+        return lines
+
+    @app.post("/documents")
+    async def upload_document(thread_id: str, request: Request) -> JSONResponse:
+        """Save a file attached to a chat, and return its id and size.
+
+        The body is the file, and the X-File-Name header its URL-encoded name.
+        """
+        user_id = read_user(request.cookies.get("user"), secret)
+        cookie = None
+        if user_id is None:
+            user_id, cookie = make_user(secret)
+        ip = request.client.host if request.client else ""
+        if upload_limits.is_over(user_id, ip):
+            raise HTTPException(429, "Too many uploads today. Try again tomorrow.")
+        name = unquote(request.headers.get("x-file-name", "")).strip()
+        if not name:
+            raise HTTPException(422, "The file has no name.")
+        types = settings.document_types
+        if PurePosixPath(name).suffix.lower() not in types:
+            raise HTTPException(415, f"You can only add {', '.join(types)} files.")
+
+        max_bytes = settings.document_max_bytes
+        too_big = HTTPException(413, f"The file is over {max_bytes // 1_000_000} MB.")
+        if int(request.headers.get("content-length", 0)) > max_bytes:
+            raise too_big
+        body = bytearray()
+        async for chunk in request.stream():
+            body += chunk
+            if len(body) > max_bytes:
+                raise too_big
+        data = bytes(body)
+        upload_limits.add_use(user_id, ip, len(data))
+
+        try:
+            lines = await asyncio.to_thread(read_file, name, data)
+        except DocumentError as error:
+            raise HTTPException(422, str(error)) from error
+        meta = await asyncio.to_thread(
+            documents.save_document, user_id, thread_id, name, data, lines
+        )
+        response = JSONResponse(
+            meta.model_dump(include={"id", "name", "lines", "words"})
+        )
+        _set_cookie(response, cookie, settings)
+        return response
+
+    @app.delete("/documents/{document_id}", status_code=204)
+    def delete_document(document_id: str, request: Request) -> None:
+        """Delete a document the user removed from the message box."""
+        user_id = read_user(request.cookies.get("user"), secret)
+        if user_id:
+            with lock:
+                documents.delete_document(user_id, document_id)
 
     @app.post("/agent")
-    def run_agent(run: RunAgentInput) -> StreamingResponse:
+    def run_agent(run: RunAgentInput, request: Request) -> StreamingResponse:
         """Run the agent on the chat's last user message, streamed as AG-UI events.
 
-        The thread id is the session id. One run per chat at a time.
+        The user cookie and the thread id pick the session. One run per chat at
+        a time.
         """
+        user_id = read_user(request.cookies.get("user"), secret)
+        cookie = None
+        if user_id is None:
+            user_id, cookie = make_user(secret)
+        ip = request.client.host if request.client else ""
+        chat = (user_id, run.thread_id)
         question = _read_question(run)
         if not question:
             raise HTTPException(status_code=422, detail="No user message to answer.")
+        attached: list[DocumentMeta] = []
+        events: Queue[BaseEvent | None] = Queue()
         with lock:
-            if run.thread_id in running_chats:
+            # In the lock, so the cleanup can't delete a document being sent.
+            for document_id in (run.forwarded_props or {}).get("documents", []):
+                meta = documents.load_meta(user_id, str(document_id))
+                if meta is None or meta.thread_id != run.thread_id:
+                    raise HTTPException(status_code=404, detail="Document not found.")
+                attached.append(meta)
+            _drop_idle(sessions, running_chats, idle_seconds)
+            if chat in running_chats:
                 raise HTTPException(
                     status_code=409, detail="This chat already has a run going."
                 )
-            running_chats.add(run.thread_id)
-            is_new = run.thread_id not in sessions
-            session = sessions.setdefault(run.thread_id, Session(id=run.thread_id))
+            if limits.is_over(user_id, ip):
+                events.put(
+                    RunStartedEvent(
+                        thread_id=run.thread_id,
+                        run_id=run.run_id,
+                        protocol_version=PROTOCOL_VERSION,
+                    )
+                )
+                events.put(
+                    RunErrorEvent(
+                        message="The app is busy. Try again later.", code="busy"
+                    )
+                )
+                events.put(None)
+                return _send_events(events, cookie, settings)
+            running_chats.add(chat)
+            is_new = chat not in sessions
+            session = sessions.setdefault(
+                chat, Session(id=run.thread_id, user_id=user_id)
+            )
 
-        events: Queue[BaseEvent | None] = Queue()
+        # Only the server writes answers, so one here means it forgot the chat.
+        expired = is_new and any(isinstance(m, AssistantMessage) for m in run.messages)
+        calls_before = session.event_store.count_events("model_call")
         naming = (
             threading.Thread(
                 target=_name_chat,
                 args=(agent.llm, session, question, settings, events.put),
                 daemon=True,
             )
-            if is_new
+            if is_new and not expired
             else None
         )
 
         def drive_run() -> None:
             """Run to the end, even if the client stops listening."""
             try:
-                _stream_run(agent, photos, session, run, question, events.put, naming)
+                _stream_run(
+                    agent,
+                    photos,
+                    session,
+                    run,
+                    question,
+                    attached,
+                    expired,
+                    events.put,
+                    naming,
+                )
             finally:
+                calls = session.event_store.count_events("model_call") - calls_before
+                if naming:
+                    # The title call is not on the log.
+                    calls += 1
                 with lock:
-                    running_chats.discard(run.thread_id)
+                    running_chats.discard(chat)
+                    limits.add_use(user_id, ip, calls)
                 events.put(None)
 
         threading.Thread(target=drive_run, daemon=True).start()
-        encoder = EventEncoder()
-        return StreamingResponse(
-            _encode_events(events, encoder), media_type=encoder.get_content_type()
-        )
+        return _send_events(events, cookie, settings)
 
     return app
+
+
+def _drop_idle(
+    sessions: dict[tuple[str, str], Session],
+    running_chats: set[tuple[str, str]],
+    idle_seconds: float,
+) -> None:
+    """Forget the chats with no activity for longer than idle_seconds.
+
+    A chat with a run going is skipped, as its log may be changing.
+
+    Args:
+        sessions: The sessions, by user id and thread id.
+        running_chats: The chats with a run going.
+        idle_seconds: How long a chat may stay idle.
+    """
+    oldest = time.time() - idle_seconds
+    idle = [
+        chat
+        for chat, session in sessions.items()
+        if chat not in running_chats and session.updated_at < oldest
+    ]
+    for chat in idle:
+        del sessions[chat]
+
+
+def _send_events(
+    events: Queue[BaseEvent | None], cookie: str | None, settings: Settings
+) -> StreamingResponse:
+    """Stream the events, and set the user cookie if it is new.
+
+    Args:
+        events: The run's events. None marks the end.
+        cookie: The new user's cookie value, or None to keep the one sent.
+        settings: Application settings.
+
+    Returns:
+        The response.
+    """
+    encoder = EventEncoder()
+    response = StreamingResponse(
+        _encode_events(events, encoder), media_type=encoder.get_content_type()
+    )
+    _set_cookie(response, cookie, settings)
+    return response
+
+
+def _set_cookie(response: Response, cookie: str | None, settings: Settings) -> None:
+    """Set the user cookie on a response, if the user is new.
+
+    Args:
+        response: The response.
+        cookie: The new user's cookie value, or None to keep the one sent.
+        settings: Application settings.
+    """
+    if cookie:
+        response.set_cookie(
+            "user",
+            cookie,
+            max_age=settings.cookie_max_age_seconds,
+            secure=settings.cookie_secure,
+            httponly=True,
+            samesite="lax",
+        )
 
 
 def _read_question(run: RunAgentInput) -> str:
@@ -179,6 +401,8 @@ def _stream_run(
     session: Session,
     run: RunAgentInput,
     question: str,
+    attached: list[DocumentMeta],
+    expired: bool,
     emit: Callable[[BaseEvent], None],
     naming: threading.Thread | None,
 ) -> None:
@@ -190,6 +414,8 @@ def _stream_run(
         session: The chat's session.
         run: The run's input.
         question: The user's message.
+        attached: The documents attached to the message.
+        expired: The server forgot the chat's earlier messages.
         emit: Receives each event.
         naming: Titles the chat alongside the run. None keeps its title.
     """
@@ -200,6 +426,8 @@ def _stream_run(
             protocol_version=PROTOCOL_VERSION,
         )
     )
+    if expired:
+        emit(CustomEvent(name="chat_expired", value=True))
     if naming:
         naming.start()
 
@@ -209,7 +437,9 @@ def _stream_run(
         if _answer_interrupts(agent, photos, session, run, graph, emit):
             end = RunFinishedEvent(thread_id=run.thread_id, run_id=run.run_id)
         else:
-            state = _ask_agent(agent, photos, session, run, question, graph, emit)
+            state = _ask_agent(
+                agent, photos, session, run, question, attached, graph, emit
+            )
             end = RunFinishedEvent(
                 thread_id=run.thread_id,
                 run_id=run.run_id,
@@ -217,7 +447,25 @@ def _stream_run(
                 outcome=_build_interrupt(state, graph),
             )
     except AllModelsFailed as error:
-        end = RunErrorEvent(message=str(error), code="all_models_failed")
+        logger.warning("Run %s in chat %s failed: %s", run.run_id, run.thread_id, error)
+        if any(classify_error(e) is ErrorClass.RATE_LIMITED for _, e in error.failures):
+            end = RunErrorEvent(
+                message="The model has reached its usage limit. Try again in a "
+                "minute, or tomorrow if this keeps happening.",
+                code="rate_limited",
+            )
+        else:
+            end = RunErrorEvent(
+                message="The model is overloaded or timed out. Try again in a minute.",
+                code="all_models_failed",
+            )
+    except ReplyBroken:
+        logger.exception("Run %s in chat %s broke", run.run_id, run.thread_id)
+        end = RunErrorEvent(
+            message="The model stopped partway through its answer. Undo its "
+            "changes, or send your message again.",
+            code="reply_broken",
+        )
     except Exception:
         logger.exception("Run %s in chat %s failed", run.run_id, run.thread_id)
         end = RunErrorEvent(message="The agent failed. Try again.")
@@ -276,6 +524,7 @@ def _ask_agent(
     session: Session,
     run: RunAgentInput,
     question: str,
+    attached: list[DocumentMeta],
     graph: GraphState,
     emit: Callable[[BaseEvent], None],
 ) -> RunState:
@@ -287,19 +536,30 @@ def _ask_agent(
         session: The chat's session.
         run: The run's input.
         question: The user's message.
+        attached: The documents attached to the message.
         graph: The graph on the board.
         emit: Receives each event.
 
     Returns:
         The finished run.
     """
-    note = _write_note(session, run, graph)
+    note = _write_note(session, run, graph, attached)
     state = session.begin_run(question)
+    for meta in attached:
+        # The document tools find the chat's documents on its log.
+        state.append_event(
+            "run",
+            DOCUMENT_ATTACHED,
+            key=meta.id,
+            name=meta.name,
+            user_id=session.user_id,
+        )
     state.shared_state = graph
     known = set(graph.characters)
     if note:
         state.record_message(INJECTED_MESSAGE, agent.llm.build_user_message(note))
     stream = UiStream(emit, agent, state, graph)
+    state.send_step = stream.send_step
     answer = agent.run_loop(question, state=state, emit=stream.send_event)
     stream.send_answer(answer)
     _add_photos(photos, state, graph, known, stream)
@@ -340,16 +600,23 @@ def _build_interrupt(
     )
 
 
-def _write_note(session: Session, run: RunAgentInput, graph: GraphState) -> str:
+def _write_note(
+    session: Session,
+    run: RunAgentInput,
+    graph: GraphState,
+    attached: list[DocumentMeta],
+) -> str:
     """Tell the model what the graph alone does not show.
 
     That is what the panel adds as context, such as the selected cards, each
-    edit since the last message, and the last answer's blocks that were skipped.
+    edit since the last message, the last answer's blocks that were skipped,
+    and the documents attached to the message.
 
     Args:
         session: The chat's session, before this run begins.
         run: The run's input. The panel sends the edits in its forwarded props.
         graph: The graph on the board now.
+        attached: The documents attached to the message.
 
     Returns:
         The note, or an empty string when there is nothing to tell.
@@ -370,7 +637,11 @@ def _write_note(session: Session, run: RunAgentInput, graph: GraphState) -> str:
     ):
         if lines:
             parts.append("\n- ".join([f"{heading}:", *lines]))
-    return "\n".join(["[Board update]", *parts]) if parts else ""
+    notes = ["\n".join(["[Board update]", *parts])] if parts else []
+    if attached:
+        files = "".join(f"\n- {meta.describe()}" for meta in attached)
+        notes.append(f"[Attached]{files}")
+    return "\n\n".join(notes)
 
 
 def _add_photos(

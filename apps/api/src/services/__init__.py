@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from src.adapters import build_adapters
 from src.config import Settings
 from src.services.characters import CharacterService
+from src.services.document_store import DocumentStore
 from src.services.plots import PlotService
 
 
@@ -14,6 +15,7 @@ class Services:
 
     plots: PlotService
     characters: CharacterService
+    documents: DocumentStore
 
 
 def build_services(settings: Settings) -> Services:
@@ -35,4 +37,5 @@ def build_services(settings: Settings) -> Services:
             adapters.tmdb,
             settings,
         ),
+        documents=DocumentStore(settings.documents_dir),
     )

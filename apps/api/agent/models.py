@@ -3,7 +3,7 @@
 Imports only Pydantic, so using it never loads a provider SDK.
 """
 
-from typing import Any, Protocol
+from typing import Any, Protocol, runtime_checkable
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -41,6 +41,23 @@ class StructuredResponse[T: BaseModel](BaseModel):
     output: T
     model: str
     usage: Usage | None
+
+
+@runtime_checkable
+class TokenCounter(Protocol):
+    """A provider that can count a text's tokens."""
+
+    def count_tokens(self, text: str, *, model: str | None) -> int:
+        """Count a text's tokens.
+
+        Args:
+            text: The text.
+            model: The model to count for, or ``None`` for the default.
+
+        Returns:
+            The tokens.
+        """
+        ...
 
 
 class ModelGateway(Protocol):

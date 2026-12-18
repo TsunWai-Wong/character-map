@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef } from "react"
 import { CircleAlert, Sparkles } from "lucide-react"
 
 import { ApprovalBox } from "./approval-box"
+import { FileChip } from "./file-chip"
 import type { ChatMessage, Removal } from "./types"
 import { WorkLog } from "./work-log"
 
@@ -43,12 +44,17 @@ function ChatMessages({
         {messages.map((message) => {
           if (message.role === "user")
             return (
-              <p
+              <div
                 key={message.id}
-                className="max-w-[85%] self-end rounded-2xl border px-4 py-2.5 text-sm whitespace-pre-wrap text-am-label"
+                className="flex max-w-[85%] flex-col items-end gap-1.5 self-end"
               >
-                {message.text}
-              </p>
+                {message.files.map((file, index) => (
+                  <FileChip key={index} file={file} />
+                ))}
+                <p className="rounded-2xl border px-4 py-2.5 text-sm whitespace-pre-wrap text-am-label">
+                  {message.text}
+                </p>
+              </div>
             )
           if (message.role === "work")
             return <WorkLog key={message.id} steps={message.steps} />

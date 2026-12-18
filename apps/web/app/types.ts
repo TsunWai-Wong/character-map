@@ -71,11 +71,27 @@ export type Step = {
 // Something the agent wants to remove from the board, if the user agrees.
 export type Removal = { kind: "character" | "group"; name: string }
 
+// A file in the message box. Its upload starts when it is attached, and gives
+// its document id on the server. `error` says why it failed.
+export type Attachment = {
+  id: string
+  file: File
+  upload: Promise<string>
+  status: "uploading" | "ready" | "failed"
+  error?: string
+}
+
 // An entry in the chat. Each run has one work log, above the agent's reply. A
 // warning comes from the app.
 export type ChatMessage =
-  | { id: string; role: "user" | "agent" | "warning"; text: string }
+  | { id: string; role: "user"; text: string; files: File[] }
+  | { id: string; role: "agent" | "warning"; text: string }
   | { id: string; role: "work"; steps: Step[] }
+
+// What the AG-UI client throws when a request fails. If the server answered
+// with an HTTP error, `status` is its code and `payload.detail` its reason. With
+// no `status`, the server never answered, or its stream broke.
+export type RequestFailure = { status?: number; payload?: { detail?: unknown } }
 
 // The `context_usage` event after each model call: that call's total tokens
 // and the model's token budget.

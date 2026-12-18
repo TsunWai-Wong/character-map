@@ -31,7 +31,7 @@ function StepIcon({ kind, status }: Pick<Step, "kind" | "status">) {
   if (kind === "thinking") return <ThinkingIcon />
   if (kind === "board") return <BoardIcon />
   if (kind === "photos") return <PhotosIcon />
-  if (kind === "plot")
+  if (kind === "plot" || kind === "document")
     return (
       <BookOpen className="step-plot size-4">
         {/* The page that turns. At rest it traces the book's right half. */}

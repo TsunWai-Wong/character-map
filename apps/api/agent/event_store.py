@@ -5,7 +5,7 @@ from __future__ import annotations
 import threading
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import asdict, dataclass, field
 from typing import TYPE_CHECKING
 
@@ -237,6 +237,11 @@ class RunState:
     event_store: EventStore = field(default_factory=EventStore)
     # What the user and the agent both edit. The model reads it as text.
     shared_state: object = None
+    # Text the app adds to the system prompt, such as notes on a document.
+    system_notes: str = ""
+    # Shows a step to the user: its kind, what it is doing, what it did, and
+    # whether it failed. None when nobody watches.
+    send_step: Callable[[str, str, str, bool], None] | None = None
 
     @classmethod
     def begin_run(

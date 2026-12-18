@@ -1,7 +1,9 @@
 """Helpers shared by the tests."""
 
 import json
+import tempfile
 from collections.abc import Callable, Iterator
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -61,6 +63,9 @@ def make_settings(**overrides: Any) -> Settings:
     Returns:
         The settings.
     """
+    # A new folder, so no test reads or deletes the real documents.
+    overrides.setdefault("documents_dir", Path(tempfile.mkdtemp()))
+    overrides.setdefault("document_chunk_interval_seconds", 0.0)
     return Settings(
         app_user_agent="gen-ui-tests",
         wikipedia_api_url="https://{wiki}.wikipedia.test/api.php",
@@ -75,5 +80,8 @@ def make_settings(**overrides: Any) -> Settings:
         sandbox_proxy_url="http://sandbox-proxy.test:3128",
         sandbox_image="sandbox-test",
         cors_origins=["http://web.test"],
+        cookie_secret="test-secret",
+        # TestClient sends a Secure cookie back only over HTTPS.
+        cookie_secure=False,
         **overrides,
     )

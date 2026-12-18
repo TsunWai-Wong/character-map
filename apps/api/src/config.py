@@ -45,6 +45,17 @@ class ToolRule(BaseModel):
     reason: NonBlankStr
 
 
+class TokenFactors(BaseModel):
+    """Tokens for each character of a script, and for each numbered line."""
+
+    model_config = ConfigDict(frozen=True)
+
+    latin: PositiveFloat
+    dense: PositiveFloat
+    other: PositiveFloat
+    line: PositiveFloat
+
+
 class Settings(BaseSettings):
     """All application settings, typed and validated."""
 
@@ -91,6 +102,10 @@ class Settings(BaseSettings):
 
     # From .env: the web app origins that may call the API from a browser
     cors_origins: list[str]
+
+    # From .env: the cookie that gives each browser its user id
+    cookie_secret: SecretStr
+    cookie_secure: bool
 
     # From config.toml
     http_timeout_s: PositiveFloat
@@ -141,6 +156,39 @@ class Settings(BaseSettings):
     # From config.toml: chat titles
     chat_title_max_chars: PositiveInt
     chat_title_timeout_seconds: PositiveFloat
+
+    # From config.toml: users and model use
+    cookie_max_age_seconds: PositiveInt
+    session_idle_minutes: PositiveInt
+    daily_model_calls_per_user: PositiveInt
+    daily_model_calls_per_ip: PositiveInt
+    daily_model_calls_total: PositiveInt
+    daily_upload_bytes_per_user: PositiveInt
+    daily_upload_bytes_per_ip: PositiveInt
+    daily_upload_bytes_total: PositiveInt
+
+    # From config.toml: documents the user attaches
+    documents_dir: Path
+    cleanup_interval_seconds: PositiveFloat
+    document_types: list[NonBlankStr]
+    document_max_bytes: PositiveInt
+    document_max_tokens: PositiveInt
+    document_chunk_tokens: PositiveInt
+    document_chunk_interval_seconds: NonNegativeFloat
+    document_token_factors: TokenFactors
+    document_estimate_low: PositiveFloat
+    document_estimate_high: PositiveFloat
+    document_encodings: list[NonBlankStr]
+    document_paragraph_max_chars: PositiveInt
+    # At least 2, to show the first and the last match.
+    document_search_hits_max: Annotated[int, Field(ge=2)]
+    document_search_context_chars: PositiveInt
+    document_summary_max_words: PositiveInt
+    document_reader_max_steps: PositiveInt
+    epub_max_unzipped_bytes: PositiveInt
+    pdf_min_chars_per_page: PositiveInt
+    pdf_margin_lines: PositiveInt
+    pdf_margin_min_share: Fraction
 
     # From config.toml: guardrails
     guard_injection_threshold: Probability

@@ -151,6 +151,26 @@ class GeminiProvider:
             config["response_json_schema"] = text_format.model_json_schema()
         return config
 
+    def count_tokens(self, text: str, *, model: str | None) -> int:
+        """Count a text's tokens with Gemini. It is a request, but a free one.
+
+        Args:
+            text: The text.
+            model: The model to count for. None uses this provider's default.
+
+        Returns:
+            The tokens.
+
+        Raises:
+            ValueError: Gemini gave no count.
+        """
+        response = self.client.models.count_tokens(
+            model=model or self.default_model, contents=text
+        )
+        if response.total_tokens is None:
+            raise ValueError("Gemini gave no token count.")
+        return response.total_tokens
+
     def generate_response[T: BaseModel](
         self,
         system: str,

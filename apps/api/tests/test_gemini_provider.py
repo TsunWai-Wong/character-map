@@ -23,7 +23,8 @@ from tests.fakes import make_settings
 def test_tool_schemas_are_valid_declarations() -> None:
     """Each movie tool's schema validates as a Gemini function declaration."""
     registry = ToolRegistry()
-    register_all(registry, build_services(make_settings()))
+    settings = make_settings()
+    register_all(registry, build_services(settings), settings)
     for schema in registry.get_schemas():
         declaration = types.FunctionDeclaration.model_validate(
             GeminiProvider._build_declaration(schema)
@@ -36,7 +37,8 @@ def test_tool_schemas_are_valid_declarations() -> None:
 def test_config_sends_tools_with_answer_schema() -> None:
     """One request carries both the tools and the block schema, as JSON Schema."""
     registry = ToolRegistry()
-    register_all(registry, build_services(make_settings()))
+    settings = make_settings()
+    register_all(registry, build_services(settings), settings)
     provider = GeminiProvider(make_settings(gemini_api_key="test-key"), timeout=None)
 
     config = types.GenerateContentConfig(
@@ -141,3 +143,25 @@ def test_stream_keeps_thoughts_out_of_reply(monkeypatch: pytest.MonkeyPatch) -> 
     assert thinking is not None
     assert thinking.include_thoughts
     assert thinking.thinking_level is types.ThinkingLevel.MEDIUM
+
+
+def test_count_tokens_asks_the_sdk_for_the_model() -> None:
+    """The text goes to the SDK's count call, for the given model or the default."""
+    asked: list[tuple[str, str]] = []
+
+    class Models:
+        def count_tokens(
+            self, *, model: str, contents: str
+        ) -> types.CountTokensResponse:
+            asked.append((model, contents))
+            return types.CountTokensResponse(total_tokens=len(contents))
+
+    class Client:
+        models = Models()
+
+    provider = GeminiProvider(make_settings(gemini_api_key="test-key"), timeout=None)
+    provider.client = Client()  # type: ignore[assignment]  # A stand-in for the SDK.
+
+    assert provider.count_tokens("abc", model="other") == 3
+    assert provider.count_tokens("abcd", model=None) == 4
+    assert asked == [("other", "abc"), (provider.default_model, "abcd")]
