@@ -1076,7 +1076,7 @@ def test_unreadable_document_ends_the_run_with_its_reason(
     ]
     text = "".join(e["delta"] for e in events if e["type"] == "TEXT_MESSAGE_CONTENT")
     assert steps == ["active", "failed"]
-    assert text == "Couldn't read novel.txt. Send your message again in a minute."
+    assert text == "Couldn't read the document. Send your message again in a minute."
     assert events[-1]["type"] == "RUN_FINISHED"
 
 

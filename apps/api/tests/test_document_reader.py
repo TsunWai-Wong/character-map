@@ -157,7 +157,7 @@ def test_unreadable_document_stops_the_run_and_is_read_again(
 
     answer = _run(agent, session, steps)
 
-    assert answer == "Couldn't read novel.txt. Send your message again in a minute."
+    assert answer == "Couldn't read the document. Send your message again in a minute."
     assert len(calls) == 1
     assert steps == [
         ("document", "Reading novel.txt", "", False),
@@ -273,8 +273,8 @@ def test_failed_part_is_resumed_by_the_next_message(
 
     answer = _run(agent, session, steps)
 
-    assert (
-        answer == "Read 1 of 3 parts of novel.txt. Send your message again to continue."
+    assert answer == (
+        "Read 1 of 3 parts of the document. Send your message again to continue."
     )
     assert steps[-1] == ("document", "Reading novel.txt (2 of 3)", "", True)
     assert _read_summary(store, meta) == "## Lines 1 to 1\nNotes 1."

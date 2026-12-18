@@ -79,7 +79,7 @@ class DocumentReader(Middleware):
                 ended = time.monotonic()
                 if not result.ok:
                     self._show(state, doing, failed=True)
-                    return Stop(self._write_failure(meta, number, len(parts)))
+                    return Stop(self._write_failure(number, len(parts)))
                 meta.summary += self._write_notes(
                     meta.summary, result.text, first, last, len(parts)
                 )
@@ -128,12 +128,15 @@ class DocumentReader(Middleware):
         return ("\n\n" if before else "") + heading + notes
 
     @staticmethod
-    def _write_failure(meta: DocumentMeta, number: int, total: int) -> str:
-        """Say what was read, and what to do next."""
+    def _write_failure(number: int, total: int) -> str:
+        """Say what was read, and what to do next.
+
+        It leaves out the document's name, which the failed step above it shows.
+        """
         if number == 1:
-            return f"Couldn't read {meta.name}. Send your message again in a minute."
+            return "Couldn't read the document. Send your message again in a minute."
         return (
-            f"Read {number - 1} of {total} parts of {meta.name}. "
+            f"Read {number - 1} of {total} parts of the document. "
             "Send your message again to continue."
         )
 
