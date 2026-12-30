@@ -1,0 +1,50 @@
+{
+  "name": "desktop",
+  "productName": "Character Map",
+  "version": "0.0.1",
+  "description": "Map the characters of a story, with an AI agent",
+  "author": "Character Map",
+  "type": "module",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "pack:web": "NEXT_PUBLIC_AGENT_API_URL= pnpm --filter web build && rm -rf build/web && mkdir -p build && cp -R ../web/out build/web",
+    "pack:api": "cd ../api && uv run pyinstaller --noconfirm --log-level WARN --name api --paths . --add-data \"$PWD/config.toml:.\" --add-data \"$PWD/prompts:prompts\" --distpath ../desktop/build --workpath ../desktop/build/pyinstaller --specpath ../desktop/build/pyinstaller src/desktop.py",
+    "dist": "pnpm run \"/^pack:/\" && electron-builder",
+    "lint": "eslint",
+    "format": "prettier --write \"**/*.js\""
+  },
+  "devDependencies": {
+    "@workspace/eslint-config": "workspace:*",
+    "electron": "^45.8.3",
+    "electron-builder": "^26.18.0",
+    "eslint": "^9"
+  },
+  "build": {
+    "appId": "io.github.tsunwai-wong.character-map",
+    "files": [
+      "main.js",
+      "api.env"
+    ],
+    "extraResources": [
+      {
+        "from": "build/web",
+        "to": "web"
+      },
+      {
+        "from": "build/api",
+        "to": "api"
+      }
+    ],
+    "mac": {
+      "target": {
+        "target": "dmg",
+        "arch": "arm64"
+      },
+      "category": "public.app-category.productivity",
+      "identity": "-",
+      "hardenedRuntime": false
+    }
+  }
+}

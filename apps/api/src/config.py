@@ -103,6 +103,9 @@ class Settings(BaseSettings):
     # From .env: the web app origins that may call the API from a browser
     cors_origins: list[str]
 
+    # From .env: the built web app, if the API serves it too. The Mac app sets it.
+    web_dir: Path | None = None
+
     # From .env: the cookie that gives each browser its user id
     cookie_secret: SecretStr
     cookie_secure: bool

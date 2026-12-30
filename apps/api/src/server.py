@@ -28,7 +28,9 @@ from ag_ui.core import (
 from ag_ui.encoder import EventEncoder
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import JSONResponse, Response, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from agent.agent import Agent
@@ -287,6 +289,13 @@ def create_app(agent: Agent, settings: Settings) -> FastAPI:
         threading.Thread(target=drive_run, daemon=True).start()
         return _send_events(events, cookie, settings)
 
+    if settings.web_dir:
+        # Stops a website from pointing its own name at the Mac app.
+        app.add_middleware(
+            TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"]
+        )
+        # Last, because it answers every path that is left.
+        app.mount("/", StaticFiles(directory=settings.web_dir, html=True))
     return app
 
 

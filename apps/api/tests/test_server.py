@@ -126,6 +126,19 @@ def _record_sessions(monkeypatch: pytest.MonkeyPatch) -> list[EventStore]:
     return seen
 
 
+def test_web_app_is_served_beside_the_api(tmp_path: Path) -> None:
+    """With web_dir, one address has the page and the API, for this computer."""
+    (tmp_path / "index.html").write_text("the board")
+    settings = make_settings(web_dir=tmp_path)
+    app = create_app(build_agent(settings), settings)
+
+    local = TestClient(app, base_url="http://127.0.0.1:8000")
+    assert local.get("/").text == "the board"
+    assert local.post("/agent", json={}).status_code == 422
+    assert TestClient(app, base_url="http://evil.test").get("/").status_code == 400
+    assert _make_client(make_settings(web_dir=None)).get("/").status_code == 404
+
+
 def test_agent_keeps_one_session_per_thread(monkeypatch: pytest.MonkeyPatch) -> None:
     """Runs on the same thread share its session; another thread gets its own."""
     seen = _record_sessions(monkeypatch)
