@@ -1,11 +1,20 @@
+import { use } from "react"
 import { useReactFlow, useViewport, type FitViewOptions } from "@xyflow/react"
 import { Minus, Plus } from "lucide-react"
 
 import { Button } from "@workspace/ui/components/button"
 
+import { ChatContext } from "./chat-context"
+
 // Keep fitted cards, and the outlines around them, clear of the floating title,
-// toolbar, zoom bar and agent panel.
+// toolbar, zoom bar and message box.
 const FIT_VIEW_OPTIONS: FitViewOptions = {
+  padding: { top: "120px", right: "120px", bottom: "112px", left: "120px" },
+  maxZoom: 1,
+}
+
+// Also clear of the open agent panel.
+const FIT_BESIDE_CHAT: FitViewOptions = {
   padding: { top: "120px", right: "464px", bottom: "112px", left: "120px" },
   maxZoom: 1,
 }
@@ -13,6 +22,7 @@ const FIT_VIEW_OPTIONS: FitViewOptions = {
 function ZoomBar() {
   const { zoomIn, zoomOut, fitView } = useReactFlow()
   const { zoom } = useViewport()
+  const { minimized } = use(ChatContext)
 
   return (
     <div className="absolute bottom-3 left-3 flex items-center gap-0.5 rounded-xl border bg-background p-1 shadow-sm">
@@ -39,7 +49,12 @@ function ZoomBar() {
       <Button
         variant="ghost"
         tooltip="Fit to screen"
-        onClick={() => fitView({ ...FIT_VIEW_OPTIONS, duration: 300 })}
+        onClick={() =>
+          fitView({
+            ...(minimized ? FIT_VIEW_OPTIONS : FIT_BESIDE_CHAT),
+            duration: 300,
+          })
+        }
       >
         Fit
       </Button>
@@ -47,4 +62,4 @@ function ZoomBar() {
   )
 }
 
-export { FIT_VIEW_OPTIONS, ZoomBar }
+export { FIT_BESIDE_CHAT, FIT_VIEW_OPTIONS, ZoomBar }

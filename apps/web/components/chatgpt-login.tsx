@@ -11,6 +11,9 @@ import type { LoginStatus } from "./types"
 const AUTH_URL = `${process.env.NEXT_PUBLIC_AGENT_API_URL}/auth`
 const USAGE_URL = "https://chatgpt.com/settings/usage"
 
+const UNCONFIRMED =
+  "You are signed out here, but OpenAI did not confirm it. You can also disconnect the app in ChatGPT's settings."
+
 const inter = Inter({ subsets: ["latin"], weight: "500" })
 
 // OpenAI's approved black button. Its logo, font, colors, sizes and attribute
@@ -77,4 +80,4 @@ async function signOut(): Promise<boolean> {
   return (await response.json()).confirmed_by_openai
 }
 
-export { fetchLogin, PlanBar, SignInButton, signOut }
+export { fetchLogin, PlanBar, SignInButton, signOut, UNCONFIRMED }

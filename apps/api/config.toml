@@ -93,7 +93,7 @@ documents_dir = ".data/documents"
 # How often idle chats and their documents are deleted.
 cleanup_interval_seconds = 600.0
 # The types and size must match FILE_TYPES and MAX_FILE_MB in
-# apps/web/app/attach-menu.tsx.
+# apps/web/app/board/attach-menu.tsx.
 document_types = [".txt", ".md", ".epub", ".pdf"]
 document_max_bytes = 20000000
 # The most a document may have in all. One reader call takes one part of it.

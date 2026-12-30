@@ -1,13 +1,6 @@
 "use client"
 
-import {
-  use,
-  useEffect,
-  useRef,
-  useState,
-  useTransition,
-  type RefObject,
-} from "react"
+import { use, useEffect, useRef, useState, type RefObject } from "react"
 import { flushSync } from "react-dom"
 import { HttpAgent, type ResumeEntry } from "@ag-ui/client"
 import { useReactFlow } from "@xyflow/react"
@@ -16,9 +9,18 @@ import { ChevronLeft, ChevronRight, Sparkles } from "lucide-react"
 import { Button } from "@workspace/ui/components/button"
 import { cn } from "@workspace/ui/lib/utils"
 
+import {
+  fetchLogin,
+  PlanBar,
+  SignInButton,
+  signOut,
+  UNCONFIRMED,
+} from "@/components/chatgpt-login"
+import type { LoginStatus } from "@/components/types"
+
 import { AgentComposer, FADE_IN, FADE_OUT } from "./agent-composer"
+import { ChatContext } from "./chat-context"
 import { ChatMessages } from "./chat-messages"
-import { fetchLogin, PlanBar, SignInButton, signOut } from "./chatgpt-login"
 import { applyEdit, placeBelow, readSelection } from "./graph-state"
 import { GroupsContext } from "./groups"
 import type {
@@ -28,7 +30,6 @@ import type {
   ChatMessage,
   ContextUsage,
   GraphState,
-  LoginStatus,
   Removal,
   RequestFailure,
   Step,
@@ -43,12 +44,10 @@ const LOST = "Lost the connection to the agent. Try again."
 const EXPIRED =
   "This chat was idle too long, so the agent no longer remembers its earlier messages. The board is unchanged."
 
-const UNCONFIRMED =
-  "You are signed out here, but OpenAI did not confirm it. You can also disconnect the app in ChatGPT's settings."
-
-// The chat panel on the right. Its top bar can minimize it: the panel shrinks
-// into its corner, leaving just the toggle, while the message box floats to the
-// bottom centre (see agent-composer.tsx). Sending a message opens it again.
+// The chat panel on the right. It starts minimized, and its top bar can minimize
+// it again: the panel shrinks into its corner, leaving just the toggle, while the
+// message box floats to the bottom centre (see agent-composer.tsx). Sending a
+// message opens it.
 function AgentPanel({
   suggestedQueries,
   historyRef,
@@ -68,11 +67,13 @@ function AgentPanel({
   const flow = useReactFlow<CharacterNodeType>()
   const arrangeBoard = useArrangeBoard()
   const { groups, setSaved } = use(GroupsContext)
-  // The user can change groups during a run, so its end needs the latest.
-  const groupsRef = useRef(groups)
+  const { minimized, setMinimized } = use(ChatContext)
+  // The user can change groups or minimize the chat during a run, so its end
+  // needs the latest.
+  const arrangeRef = useRef<(fromCurrent: boolean) => void>(() => {})
   useEffect(() => {
-    groupsRef.current = groups
-  }, [groups])
+    arrangeRef.current = (fromCurrent) => arrangeBoard(groups, fromCurrent)
+  })
   // The model names the chat during its first run.
   const [title, setTitle] = useState("New chat")
   const [messages, setMessages] = useState<ChatMessage[]>([])
@@ -82,12 +83,11 @@ function AgentPanel({
   // next request sends it, instead of making a second user.
   const uploads = useRef<Promise<unknown>>(Promise.resolve())
   const removedIds = useRef(new Set<string>())
-  const [minimized, setMinimized] = useState(false)
   // How full the model's context was at its latest call, from 0 to 1.
   const [contextUsed, setContextUsed] = useState(0)
   // What the agent wants to remove, while it waits for a yes or no.
   const [toRemove, setToRemove] = useState<Removal[]>([])
-  const [isPending, startTransition] = useTransition()
+  const [isBusy, setIsBusy] = useState(false)
   const [login, setLogin] = useState<LoginStatus>()
   const signedOut = !!login?.required && !login.signed_in
 
@@ -99,6 +99,20 @@ function AgentPanel({
     window.addEventListener("focus", checkLogin)
     return () => window.removeEventListener("focus", checkLogin)
   }, [])
+
+  // Once the user leaves this board, the agent's edits have nowhere to go.
+  useEffect(() => () => agent.abortRun(), [agent])
+
+  // Not a transition, because React would then hold back a move to another
+  // board until the run is over.
+  async function whileBusy(work: () => Promise<void>) {
+    setIsBusy(true)
+    try {
+      await work()
+    } finally {
+      setIsBusy(false)
+    }
+  }
 
   async function endLogin() {
     try {
@@ -161,9 +175,9 @@ function AgentPanel({
 
   function send(text: string) {
     const prompt = text.trim()
-    if (!prompt || isPending || signedOut) return
+    if (!prompt || isBusy || signedOut) return
 
-    startTransition(async () => {
+    whileBusy(async () => {
       // The whole queue, so a new browser's first run never races an upload
       // for its cookie.
       await uploads.current
@@ -193,7 +207,7 @@ function AgentPanel({
         role: "user",
         content: prompt,
       })
-      run({ status: "cancelled" }, thinkingStep(), documents)
+      await run({ status: "cancelled" }, thinkingStep(), documents)
     })
   }
 
@@ -244,7 +258,7 @@ function AgentPanel({
     const show = (step: Step) => updateSteps((steps) => putStep(steps, step))
     // How the steps still active at the end of the run turned out.
     let outcome: Step["status"] = "failed"
-    startTransition(async () => {
+    return whileBusy(async () => {
       try {
         await agent.runAgent(
           {
@@ -344,7 +358,7 @@ function AgentPanel({
         // The request or its stream failed. A RUN_ERROR comes as an event.
         add("agent", describeFailure(error as RequestFailure | undefined))
       }
-      if (needsArranging) arrangeBoard(groupsRef.current, hadCards)
+      if (needsArranging) arrangeRef.current(hadCards)
       // The run failed early, or only removed or kept characters, so the model
       // has not seen these. The next message sends them again.
       if (!wereEditsRead) history.edits.unshift(...edits)
@@ -363,8 +377,10 @@ function AgentPanel({
   return (
     <>
       <aside
+        // Clipped, not hidden: a new message would scroll a hidden overflow,
+        // and with it the toggle, out of the minimized panel.
         className={cn(
-          "absolute top-3 right-3 overflow-hidden rounded-2xl border bg-background shadow-sm transition-[width,height] duration-300 ease-out motion-reduce:transition-none",
+          "absolute top-3 right-3 overflow-clip rounded-2xl border bg-background shadow-sm transition-[width,height] duration-300 ease-out motion-reduce:transition-none",
           minimized ? "size-11" : "h-[calc(100%-1.5rem)] w-[400px]"
         )}
       >
@@ -438,11 +454,7 @@ function AgentPanel({
                 ))}
             </div>
             {login?.required && login.signed_in && (
-              <PlanBar
-                email={login.email}
-                busy={isPending}
-                onSignOut={endLogin}
-              />
+              <PlanBar email={login.email} busy={isBusy} onSignOut={endLogin} />
             )}
             {/* Room for the docked message box, which sits over the panel. */}
             <div
@@ -459,7 +471,7 @@ function AgentPanel({
         onAttach={attach}
         onRemove={removeAttachment}
         onSend={() => send(draft)}
-        busy={isPending}
+        busy={isBusy}
         minimized={minimized}
         signedOut={signedOut}
         contextUsed={contextUsed}

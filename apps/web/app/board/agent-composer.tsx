@@ -5,8 +5,9 @@ import { Button } from "@workspace/ui/components/button"
 import { Textarea } from "@workspace/ui/components/textarea"
 import { cn } from "@workspace/ui/lib/utils"
 
+import { SignInButton } from "@/components/chatgpt-login"
+
 import { AttachMenu, isAllowed, REFUSED_TEXT } from "./attach-menu"
-import { SignInButton } from "./chatgpt-login"
 import { ContextRing } from "./context-ring"
 import { FileChip } from "./file-chip"
 import { MessageBar } from "./message-bar"

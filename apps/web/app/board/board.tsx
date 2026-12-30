@@ -1,6 +1,6 @@
 "use client"
 
-import { use, useEffect, useState, type RefObject } from "react"
+import { use, useEffect, useRef, useState, type RefObject } from "react"
 import {
   addEdge,
   ConnectionMode,
@@ -18,6 +18,9 @@ import "@xyflow/react/dist/style.css"
 
 import { cn } from "@workspace/ui/lib/utils"
 
+import { saveBoard } from "@/lib/saved-boards"
+import type { SavedBoard } from "@/lib/types"
+
 import { ArrangeBar } from "./arrange-bar"
 import "./board.css"
 import { recordEdit } from "./board-history"
@@ -33,14 +36,12 @@ import { GRIP_RADIUS } from "./edge-grip"
 import { chooseSides } from "./edge-sides"
 import { LabeledEdge } from "./labeled-edge"
 import { MessageBar } from "./message-bar"
-import { saveBoard } from "./saved-board"
 import { Toolbar } from "./toolbar"
 import type {
   BoardHistory,
   CharacterNodeType,
   Group,
   Relation,
-  SavedBoard,
   Tool,
 } from "./types"
 import { FIT_VIEW_OPTIONS, ZoomBar } from "./zoom-bar"
@@ -81,14 +82,24 @@ function Board({
   const connecting = useConnection((connection) => connection.inProgress)
 
   // Every edit, by the user or the agent, ends up in these three lists.
+  const latest = useRef({ nodes, edges, groups: saved })
   useEffect(() => {
+    latest.current = { nodes, edges, groups: saved }
     recordEdit(historyRef.current, readGraph(nodes, edges, saved))
     const timer = setTimeout(
-      () => setIsTooBig(!saveBoard({ nodes, edges, groups: saved })),
+      () => setIsTooBig(!saveBoard(initialBoard.id, latest.current)),
       SAVE_DELAY_MS
     )
     return () => clearTimeout(timer)
-  }, [historyRef, nodes, edges, saved])
+  }, [historyRef, initialBoard.id, nodes, edges, saved])
+
+  // Keeps an edit made just before the user leaves this board.
+  useEffect(
+    () => () => {
+      saveBoard(initialBoard.id, latest.current)
+    },
+    [initialBoard.id]
+  )
 
   // Two characters have at most one edge each way. Says so if this is another.
   function checkLimit(edge: Relation & { id?: string }) {
