@@ -9,7 +9,7 @@ import type {
   Relation,
   Vector,
 } from "./types"
-import { FIT_VIEW_OPTIONS } from "./zoom-bar"
+import { FIT_BESIDE_CHAT } from "./zoom-bar"
 
 type Flow = ReactFlowInstance<CharacterNodeType>
 
@@ -158,7 +158,8 @@ function applyChange(
         position: nextPosition(),
         data: change.value,
       })
-      flow.fitView({ ...FIT_VIEW_OPTIONS, duration: 300 })
+      // Sending a message opened the chat.
+      flow.fitView({ ...FIT_BESIDE_CHAT, duration: 300 })
     } else addRelation(flow, id, change.value)
   }
 }

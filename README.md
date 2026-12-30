@@ -12,7 +12,7 @@ A shared canvas where you and an AI agent turn a story into a map of its charact
 - **Your edits come first:** the agent never overwrites a field you changed during its run.
 - **Ask before deleting:** the agent waits for your approval before it removes a character or group.
 - **Automatic layout and photos:** the board arranges itself and looks up character photos.
-- **Saved as you go:** the browser or the Mac app keeps one map, and shows it again next time.
+- **Saved as you go:** the browser or the Mac app keeps your maps, and the home page lists them all.
 
 ## Quick start
 
