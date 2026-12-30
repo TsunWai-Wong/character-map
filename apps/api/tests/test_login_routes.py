@@ -1,0 +1,95 @@
+"""Tests of the ChatGPT login's routes."""
+
+from collections.abc import Mapping
+from typing import Any
+from urllib.parse import parse_qs, urlparse
+
+import pytest
+from fastapi.testclient import TestClient
+
+from agent.providers import ChatGPTLogin, LoginFailed
+from src.main import build_agent
+from src.server import create_app
+from tests.fakes import make_settings
+
+
+def _make_client(
+    base_url: str = "http://127.0.0.1:8000",
+    client: tuple[str, int] = ("127.0.0.1", 50000),
+    **overrides: Any,
+) -> TestClient:
+    """Serve the app to a client on this computer."""
+    settings = make_settings(**overrides)
+    app = create_app(build_agent(settings), settings)
+    return TestClient(app, base_url=base_url, client=client, follow_redirects=False)
+
+
+CHAIN = [{"provider": "openai", "model": "gpt-test"}]
+
+
+@pytest.mark.parametrize(
+    ("overrides", "required"),
+    [
+        ({}, False),
+        ({"llm_chain": CHAIN}, True),
+        ({"llm_chain": CHAIN, "openai_api_key": "test-key"}, False),
+    ],
+)
+def test_status_says_whether_a_login_is_needed(
+    overrides: dict[str, Any], required: bool
+) -> None:
+    """Only an openai model without a key needs one."""
+    status = _make_client(**overrides).get("/auth/status").json()
+    assert status == {"required": required, "signed_in": False, "email": None}
+
+
+def test_login_comes_back_to_this_server() -> None:
+    """The browser is sent to OpenAI, which sends it back to 127.0.0.1."""
+    response = _make_client("http://localhost:8123").get("/auth/login")
+    assert response.is_redirect
+    url = urlparse(response.headers["Location"])
+    assert url.hostname == "auth.openai.com"
+    assert parse_qs(url.query)["redirect_uri"] == [
+        "http://127.0.0.1:8123/auth/callback"
+    ]
+
+
+def test_callback_tells_the_user_how_it_went(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A failed sign-in shows its reason."""
+    client = _make_client()
+    assert client.get("/auth/callback?state=unknown").status_code == 400
+
+    def finish_login(self: ChatGPTLogin, reply: Mapping[str, str]) -> None:
+        if reply["code"] != "good":
+            raise LoginFailed("Not approved.")
+
+    monkeypatch.setattr(ChatGPTLogin, "finish_login", finish_login)
+    assert client.get("/auth/callback?code=bad").text == "Not approved."
+    assert "signed in" in client.get("/auth/callback?code=good").text
+
+
+@pytest.mark.parametrize(
+    "caller",
+    [
+        {"client": ("192.168.1.5", 50000)},
+        {"base_url": "http://evil.test:8000"},
+    ],
+)
+def test_only_this_computer_can_sign_in(caller: dict[str, Any]) -> None:
+    """Another computer, or a website with its own name for this one, is refused."""
+    client = _make_client(**caller)
+    assert client.get("/auth/login").status_code == 403
+    assert client.get("/auth/status").status_code == 403
+    assert client.delete("/auth/login").status_code == 403
+
+
+def test_signed_out_run_asks_to_sign_in() -> None:
+    """A message sent while signed out gets a clear answer, and sign-out is safe."""
+    client = _make_client(llm_chain=CHAIN)
+    assert client.delete("/auth/login").json() == {"confirmed_by_openai": True}
+    run = {
+        "threadId": "chat-1",
+        "runId": "run-1",
+        "messages": [{"id": "m1", "role": "user", "content": "Who is in Dark?"}],
+    }
+    assert "Sign in with ChatGPT first." in client.post("/agent", json=run).text

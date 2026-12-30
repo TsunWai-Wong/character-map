@@ -149,12 +149,32 @@ One question takes about three model calls.
 `gemini-3.1-flash-lite` sent none at `medium`. Every Gemini model in the chain
 must accept a thinking level.
 
+### OpenAI and the ChatGPT login
+
+The `openai` provider calls the Responses API. To use it, set `LLM_CHAIN` to
+`[{"provider":"openai","model":"gpt-6.3-astra"}]`. A server that only has Chat
+Completions does not work with it.
+
+With `OPENAI_API_KEY`, calls are billed to the key. Without it, they use the
+ChatGPT plan of the user who signed in. This is OpenAI's
+[ChatGPT plan usage](https://developers.openai.com/siwc/token-sharing-open-source),
+a preview for open-source apps that run on the user's computer.
+
+- `GET /auth/login` sends the browser to OpenAI, which sends it back to
+  `/auth/callback`.
+- `GET /auth/status` says whether a login is `required`, and who is signed in.
+- `DELETE /auth/login` signs out.
+
+These routes answer only to the computer the API runs on, because one login pays
+for every chat. It is kept in `chatgpt_login_file`, which only its owner can read,
+and is renewed as needed. Signing out keeps the ids of the app and the account, as
+OpenAI asks, so the next sign-in must use the same account. To use another one,
+sign out and delete the file.
+
 ## Not used by this agent
 
 These parts load and type-check, but `build_agent()` does not add them:
 
-- **OpenAI provider.** Add an `openai` entry to `LLM_CHAIN` and set
-  `OPENAI_MODEL`.
 - **Skills, skill scripts and the Docker sandbox.** No skills exist in
   `skills_dir`, and there is no sandbox image.
 - **Sub-agents and `ReviewGate`.** These need a reviewer agent.

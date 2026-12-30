@@ -11,7 +11,8 @@ from .base import (
     UnsupportedFile,
     Usage,
 )
-from .errors import ErrorClass, classify_error
+from .chatgpt_login import ChatGPTLogin, LoginFailed, SignedOut
+from .errors import ErrorClass, ResponseFailed, classify_error
 from .fallback import (
     AllModelsFailed,
     CooldownRecord,
@@ -28,17 +29,21 @@ __all__ = [
     "AllModelsFailed",
     "Attachment",
     "ChatChunk",
+    "ChatGPTLogin",
     "ChatResponse",
     "CooldownRecord",
     "ErrorClass",
     "Message",
     "GeminiProvider",
+    "LoginFailed",
     "ModelChoice",
     "ModelProviderRegistry",
     "OpenAIProvider",
     "Provider",
     "ProviderUnavailable",
     "ReplyBroken",
+    "ResponseFailed",
+    "SignedOut",
     "ToolCall",
     "ToolResult",
     "UnsupportedFile",
