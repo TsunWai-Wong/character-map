@@ -142,3 +142,7 @@ So the agent tries Wikipedia first, then Fandom. See [docs/plot-api-experiment.m
 pnpm lint && pnpm typecheck
 cd apps/api && uv run pytest
 ```
+
+## License
+
+[MIT](LICENSE)
