@@ -53,12 +53,14 @@ You need Node.js 20+, [pnpm](https://pnpm.io), [uv](https://docs.astral.sh/uv/) 
 
 The app also runs on its own on a Mac with Apple silicon. It needs no API key: the agent uses the ChatGPT plan of the user who signs in. Without signing in, the board still works.
 
+To build it, you also need [Rust](https://rust-lang.org/tools/install).
+
 ```bash
 pnpm install
 pnpm dist
 ```
 
-This makes `apps/desktop/dist/Character Map-0.0.1-arm64.dmg`. It is not signed with an Apple Developer account, so on another Mac the user must allow it in System Settings, under Privacy & Security.
+This makes `Character Map_0.0.1_aarch64.dmg` in `apps/desktop/src-tauri/target/release/bundle/dmg`. It is not signed with an Apple Developer account, so on another Mac the user must allow it in System Settings, under Privacy & Security.
 
 ## How it works
 
@@ -93,7 +95,7 @@ So the agent tries Wikipedia first, then Fandom. See [docs/plot-api-experiment.m
 ## Project structure
 
 - `apps/web`: the Next.js app with the board and the chat panel.
-- `apps/desktop`: the Electron app, which starts the API and shows the web app.
+- `apps/desktop`: the Mac app, made with [Tauri](https://tauri.app). It starts the API and shows the web app.
 - `apps/api/agent`: the agent loop, models and guardrails.
 - `apps/api/gen_ui`: the graph, the edit blocks and the AG-UI stream.
 - `apps/api/src`: the server, settings and movie tools.

@@ -3,7 +3,7 @@
 **Result:** a DMG that runs the board and our agent on the Mac. "Continue with ChatGPT" turns the agent on. Without it, the board still works.
 
 ## How it fits together
-- Electron starts our Python API on a fixed `127.0.0.1` port and opens a window on it. The port must never change, because the window keeps the saved map under its address. The API also serves the web app, so both share one address.
+- A small [Tauri](https://tauri.app) app starts our Python API on a fixed `127.0.0.1` port and opens a window on it. The port must never change, because the window keeps the saved map under its address. The API also serves the web app, so both share one address.
 - Login uses OpenAI's official [ChatGPT plan usage](https://developers.openai.com/siwc/token-sharing-open-source) flow. It needs no API key and is still a preview.
 - ChatGPT is one more provider beside Gemini. The agent loop, tools, prompts and guardrails stay as they are.
 - `LLM_CHAIN` picks the provider: Gemini in your `.env`, ChatGPT in the DMG. No Gemini key ships.
@@ -14,8 +14,8 @@
 3. **Login:** add `agent/providers/chatgpt_login.py`, and `src/login_routes.py` with login, callback, status and sign-out routes. Tokens go in a file only the user can read, and refresh by themselves.
 4. **Chat panel:** when signed out, show "Continue with ChatGPT" and turn off sending. When signed in, show "Using ChatGPT plan", "Manage usage" and "Sign out". With Gemini, nothing changes.
 5. **Web build:** set Next.js to static export with unoptimized images. The API serves that folder when `WEB_DIR` is set.
-6. **Electron:** add `apps/desktop` with one `main.js`. It starts and stops the API, opens login in the normal browser, and keeps files in `~/Library/Application Support`. It also lifts the daily call caps and the 60-second document wait, which exist for Gemini's free tier.
-7. **DMG:** PyInstaller packs the API and electron-builder makes the DMG, with one `pnpm dist` command. Apple silicon only.
+6. **Mac app:** add `apps/desktop`, a Tauri app with one `main.rs`. It uses macOS's own web view, so the app is 60 MB. The first version used Electron, which brings its own copy of Chrome, and was 305 MB. The app starts and stops the API, opens login in the normal browser, and keeps files in `~/Library/Application Support`. It also lifts the daily call caps and the 60-second document wait, which exist for Gemini's free tier.
+7. **DMG:** PyInstaller packs the API and Tauri makes the DMG, with one `pnpm dist` command. Apple silicon only.
 8. **Saving:** keep one map (cards, places, edges, groups and title) in the browser's storage, and show it again at the next start. The chat is not kept.
 9. **License:** add MIT.
 
@@ -27,6 +27,6 @@
 - **Saving:** the board is not saved today, so quitting the app loses the map. Add one auto-saved map (step 8).
 - **License:** OpenAI offers this to open-source and locally hosted apps. The repo is public, so it gets the MIT license (step 9).
 - **Sharing:** without a paid Apple Developer account, other people must allow the app in System Settings. Start unsigned.
-- **New packages:** `electron`, `electron-builder`, `pyinstaller` and `pyjwt` (checks the login token) are OK to add.
+- **New packages:** `@tauri-apps/cli` (and Rust, to build the app), `pyinstaller` and `pyjwt` (checks the login token) are OK to add.
 
 **Left out:** auto-update, Windows, Intel Macs, a model picker, switching ChatGPT accounts.
