@@ -1,0 +1,21 @@
+[package]
+name = "character-map"
+version = "0.0.1"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+
+# The app is mostly the packed API, so size matters more here than speed.
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true
