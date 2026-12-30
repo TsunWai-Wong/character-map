@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Character Map",
+  "productName": "Link",
   "version": "../package.json",
   "identifier": "io.github.tsunwai-wong.character-map",
   "bundle": {

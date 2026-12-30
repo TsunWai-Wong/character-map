@@ -22,11 +22,13 @@ const START_TIMEOUT: Duration = Duration::from_secs(60);
 const API_SETTINGS: &str = include_str!("../../api.env");
 
 /// Starts the API, unless something else has its port. It keeps its files in
-/// ~/Library/Application Support/Character Map.
+/// ~/Library/Application Support/Character Map. That folder and the identifier in
+/// tauri.conf.json keep the app's first name, because the user's login and maps
+/// are stored under them.
 fn start_api(app: &AppHandle) -> Result<Child, Box<dyn Error>> {
     if TcpListener::bind(("127.0.0.1", PORT)).is_err() {
         return Err(format!(
-            "Port {PORT} is in use. Quit the program that uses it, which may be another copy of Character Map, then try again."
+            "Port {PORT} is in use. Quit the program that uses it, which may be another copy of Link, then try again."
         )
         .into());
     }
@@ -79,7 +81,7 @@ fn open_window(app: &AppHandle) -> Result<(), Box<dyn Error>> {
     let home: Url = format!("http://127.0.0.1:{PORT}/").parse()?;
     let origin = home.origin();
     WebviewWindowBuilder::new(app, "main", WebviewUrl::External(home))
-        .title("Character Map")
+        .title("Link")
         .inner_size(1440.0, 900.0)
         // This is asked about every link, also those for a new window.
         .on_navigation(move |url| {
@@ -118,7 +120,7 @@ fn main() {
                 if let Err(error) = start(&app) {
                     app.dialog()
                         .message(error.to_string())
-                        .title("Character Map could not start")
+                        .title("Link could not start")
                         .blocking_show();
                     app.exit(1);
                 }

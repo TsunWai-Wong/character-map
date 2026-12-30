@@ -94,7 +94,7 @@ def test_first_sign_in_saves_a_private_file() -> None:
     query = _sign_in(login, openai)
 
     assert query["client_id"] == "dynamic_agent_client"
-    assert query["agent_name_hint"] == "Character Map"
+    assert query["agent_name_hint"] == "Link"
     assert PLAN_SCOPE in query["scope"].split()
     assert openai.forms[0]["client_id"] == "app-1"
     assert openai.forms[0]["redirect_uri"] == query["redirect_uri"]

@@ -154,7 +154,7 @@ gemini_thinking_level = "medium"
 
 # ChatGPT login. The openai provider uses it when OPENAI_API_KEY is not set.
 # The name OpenAI shows the user when they approve the app.
-chatgpt_app_name = "Character Map"
+chatgpt_app_name = "Link"
 chatgpt_issuer = "https://auth.openai.com"
 chatgpt_authorize_url = "https://auth.openai.com/api/accounts/authorize"
 chatgpt_token_url = "https://auth.openai.com/api/accounts/oauth/token"
