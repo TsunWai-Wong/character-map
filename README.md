@@ -12,6 +12,7 @@ A shared canvas where you and an AI agent turn a story into a map of its charact
 - **Your edits come first:** the agent never overwrites a field you changed during its run.
 - **Ask before deleting:** the agent waits for your approval before it removes a character or group.
 - **Automatic layout and photos:** the board arranges itself and looks up character photos.
+- **Saved as you go:** the browser or the Mac app keeps one map, and shows it again next time.
 
 ## Quick start
 
@@ -48,6 +49,17 @@ You need Node.js 20+, [pnpm](https://pnpm.io), [uv](https://docs.astral.sh/uv/) 
 
 5. Open http://localhost:3000 and ask "Map the characters of The Matrix".
 
+## Mac app
+
+The app also runs on its own on a Mac with Apple silicon. It needs no API key: the agent uses the ChatGPT plan of the user who signs in. Without signing in, the board still works.
+
+```bash
+pnpm install
+pnpm dist
+```
+
+This makes `apps/desktop/dist/Character Map-0.0.1-arm64.dmg`. It is not signed with an Apple Developer account, so on another Mac the user must allow it in System Settings, under Privacy & Security.
+
 ## How it works
 
 ```mermaid
@@ -81,6 +93,7 @@ So the agent tries Wikipedia first, then Fandom. See [docs/plot-api-experiment.m
 ## Project structure
 
 - `apps/web`: the Next.js app with the board and the chat panel.
+- `apps/desktop`: the Electron app, which starts the API and shows the web app.
 - `apps/api/agent`: the agent loop, models and guardrails.
 - `apps/api/gen_ui`: the graph, the edit blocks and the AG-UI stream.
 - `apps/api/src`: the server, settings and movie tools.
