@@ -60,7 +60,7 @@ pnpm install
 pnpm dist
 ```
 
-This makes `Character Map_0.0.1_aarch64.dmg` in `apps/desktop/src-tauri/target/release/bundle/dmg`. It is not signed with an Apple Developer account, so on another Mac the user must allow it in System Settings, under Privacy & Security.
+This makes `Link_0.0.1_aarch64.dmg` in `apps/desktop/src-tauri/target/release/bundle/dmg`. It is not signed with an Apple Developer account, so on another Mac the user must allow it in System Settings, under Privacy & Security.
 
 ## How it works
 

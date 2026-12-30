@@ -12,7 +12,7 @@ const fontMono = Geist_Mono({
 })
 
 export const metadata: Metadata = {
-  title: "Character Map",
+  title: "Link",
 }
 
 export default function RootLayout({
