@@ -36,12 +36,20 @@ from agent.event_store import AGENT_MESSAGE, INJECTED_MESSAGE, RunState
 from agent.llm_service import LLMService
 from agent.monitoring import setup_tracing
 from agent.prompts import PromptRegistry
-from agent.providers import AllModelsFailed, ErrorClass, ReplyBroken, classify_error
+from agent.providers import (
+    AllModelsFailed,
+    ChatGPTLogin,
+    ErrorClass,
+    ReplyBroken,
+    SignedOut,
+    classify_error,
+)
 from agent.session import Session
 from gen_ui.graph import Character, Edit, GraphState, Group, describe_edits
 from gen_ui.stream import UiStream
 from src.config import NonBlankStr, Settings
 from src.daily_limits import DailyLimits
+from src.login_routes import build_login_routes
 from src.main import build_agent
 from src.services import build_services
 from src.services.characters import CharacterService
@@ -120,6 +128,10 @@ def create_app(agent: Agent, settings: Settings) -> FastAPI:
         allow_methods=["POST", "DELETE"],
         allow_headers=["*"],
     )
+    needs_login = settings.openai_api_key is None and any(
+        choice.provider == "openai" for choice in agent.llm.chain
+    )
+    app.include_router(build_login_routes(ChatGPTLogin(settings), needs_login))
 
     def read_file(name: str, data: bytes) -> list[str]:
         """Extract a file's paragraphs, and refuse it if it is too long.
@@ -448,7 +460,12 @@ def _stream_run(
             )
     except AllModelsFailed as error:
         logger.warning("Run %s in chat %s failed: %s", run.run_id, run.thread_id, error)
-        if any(classify_error(e) is ErrorClass.RATE_LIMITED for _, e in error.failures):
+        signed_out = [e for _, e in error.failures if isinstance(e, SignedOut)]
+        if signed_out:
+            end = RunErrorEvent(message=str(signed_out[0]), code="all_models_failed")
+        elif any(
+            classify_error(e) is ErrorClass.RATE_LIMITED for _, e in error.failures
+        ):
             end = RunErrorEvent(
                 message="The model has reached its usage limit. Try again in a "
                 "minute, or tomorrow if this keeps happening.",

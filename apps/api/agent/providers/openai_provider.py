@@ -1,4 +1,4 @@
-"""Adapter for OpenAI-compatible Chat Completions servers."""
+"""Adapter for OpenAI's Responses API."""
 
 from __future__ import annotations
 
@@ -10,9 +10,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import urlparse
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
-from ..models import JsonObject
+from ..models import JsonObject, StructuredResponse
 from ..tool_registry import ToolSchema
 from .base import (
     ChatChunk,
@@ -22,23 +22,25 @@ from .base import (
     UnsupportedFile,
     Usage,
 )
+from .chatgpt_login import ChatGPTLogin
+from .errors import ResponseFailed, StructuredOutputError
 
 if TYPE_CHECKING:
     from openai import OpenAI
-    from openai.types.chat import ChatCompletion
+    from openai.types.responses import Response
 
     from src.config import Settings
 
-# Servers ignore unknown keys, so filenames can travel here.
-FILENAME_KEY = "x_filename"
-
 IMAGE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tiff"})
+
+# A ChatGPT plan only takes tools that are in a named group.
+TOOL_GROUP = "app"
 
 
 class OpenAIProvider:
-    """Adapter for the OpenAI Chat Completions API.
+    """Translate neutral Messages to and from the Responses API.
 
-    Not the Responses API: the local server serves only Chat Completions.
+    Every request streams and is not stored, as a ChatGPT plan requires.
     """
 
     client: OpenAI
@@ -51,7 +53,7 @@ class OpenAIProvider:
         *,
         timeout: float | None,
     ) -> None:
-        """Build the client.
+        """Build the client. Without an API key, it uses the ChatGPT login.
 
         Args:
             settings: Application settings.
@@ -70,8 +72,12 @@ class OpenAIProvider:
         api_key = settings.openai_api_key
         # max_retries=0: LLMService runs the only retry loop.
         self.client = OpenAI(
-            base_url=settings.openai_base_url,
-            api_key=api_key.get_secret_value() if api_key else None,
+            # A login's token goes to OpenAI only, never to another server.
+            base_url=settings.openai_base_url if api_key else settings.chatgpt_resource,
+            # The SDK asks for the login's token before each request.
+            api_key=api_key.get_secret_value()
+            if api_key
+            else ChatGPTLogin(settings).get_access_token,
             max_retries=0,
             timeout=timeout,
         )
@@ -87,35 +93,8 @@ class OpenAIProvider:
         model: str | None = None,
     ) -> ChatResponse:
         """Send one turn. See Provider.send_chat."""
-        payload = self._build_messages(messages)
-        if system is not None:
-            payload.insert(0, {"role": "system", "content": system})
-
-        kwargs: JsonObject = {
-            "model": model or self.default_model,
-            "messages": payload,
-        }
-        if tools is not None:
-            kwargs["tools"] = [self._build_function_tool(tool) for tool in tools]
-        # Sent only when set, so the local server never sees it.
-        if self._reasoning_effort is not None:
-            kwargs["reasoning_effort"] = self._reasoning_effort
-
-        if text_format is None:
-            response = self.client.chat.completions.create(**kwargs)
-        elif tools is None:
-            response = self.client.chat.completions.parse(
-                response_format=text_format, **kwargs
-            )
-        else:
-            # parse() refuses tools that are not strict, so only send the schema.
-            from openai.lib._parsing import type_to_response_format_param
-
-            response = self.client.chat.completions.create(
-                response_format=type_to_response_format_param(text_format), **kwargs
-            )
-
-        return self._parse_response(response)
+        items = self.stream_chat(messages, system, tools, text_format, model)
+        return self._read_reply(items)
 
     def stream_chat(
         self,
@@ -125,126 +104,206 @@ class OpenAIProvider:
         text_format: type[BaseModel] | None = None,
         model: str | None = None,
     ) -> Iterator[ChatChunk | ChatResponse]:
-        """Send one turn and yield the reply as one chunk. See Provider.stream_chat."""
-        response = self.send_chat(messages, system, tools, text_format, model)
-        if response.text:
-            yield ChatChunk(text=response.text)
-        yield response
+        """Send one turn and stream the reply. See Provider.stream_chat."""
+        return self._stream_reply(
+            self._build_request(messages, system, tools, text_format, model)
+        )
 
-    def _build_messages(self, messages: list[Message]) -> list[JsonObject]:
-        """Translate Messages into Chat Completions items."""
-        return [self._build_message(message) for message in messages]
+    def generate_response[T: BaseModel](
+        self,
+        system: str,
+        prompt: str,
+        response_model: type[T],
+        *,
+        model: str | None,
+        timeout: float,
+    ) -> StructuredResponse[T]:
+        """Generate one response and validate it as ``response_model``.
 
-    def _build_message(self, message: Message) -> JsonObject:
-        """Translate one Message into a Chat Completions item."""
-        result = message.tool_result
-        if message.role == "tool" and result:
-            return {
-                "role": "tool",
-                "tool_call_id": result.call_id,
-                "content": result.output,
-            }
+        Args:
+            system: The system text.
+            prompt: The user text.
+            response_model: The Pydantic model the response must match.
+            model: The model to use. None uses this provider's default.
+            timeout: Seconds to wait for OpenAI.
 
-        if message.role == "assistant":
-            item: JsonObject = {"role": "assistant", "content": message.text or None}
-            if message.tool_calls:
-                item["tool_calls"] = [
-                    {
-                        "id": call.id,
-                        "type": "function",
-                        "function": {
-                            "name": call.name,
-                            "arguments": json.dumps(call.arguments),
-                        },
-                    }
-                    for call in message.tool_calls
-                ]
-            return item
+        Returns:
+            The validated response with its model and usage.
 
-        if not message.attachments:
-            return {"role": "user", "content": message.text}
-        return {
-            "role": "user",
-            "content": [
-                {"type": "text", "text": message.text},
-                *(self._build_file_part(a.ref) for a in message.attachments),
-            ],
-        }
-
-    @classmethod
-    def _build_file_part(cls, file: str) -> JsonObject:
-        """Build a content part for an attachment. Only images are supported."""
-        suffix = cls._get_suffix(file)
-        if suffix in IMAGE_SUFFIXES:
-            return cls._build_image_part(file)
-
-        raise UnsupportedFile(
-            f"{file!r}: {suffix or 'no suffix'} is not a supported attachment. "
-            f"This provider currently sends images only "
-            f"({', '.join(sorted(IMAGE_SUFFIXES))})."
+        Raises:
+            StructuredOutputError: The response is empty or does not match.
+        """
+        request = self._build_request(
+            [Message(role="user", text=prompt)], system, None, response_model, model
+        )
+        reply = self._read_reply(self._stream_reply({**request, "timeout": timeout}))
+        try:
+            output = response_model.model_validate_json(reply.text or "")
+        except ValidationError as error:
+            raise StructuredOutputError(
+                f"OpenAI output did not match {response_model.__name__}"
+            ) from error
+        return StructuredResponse(
+            output=output, model=request["model"], usage=reply.usage
         )
 
     @staticmethod
-    def _get_suffix(file: str) -> str:
-        """Return the lowercase suffix of a path or URL, ignoring any query."""
-        name = file if "://" not in file else urlparse(file).path
-        return Path(name).suffix.lower()
+    def _read_reply(items: Iterator[ChatChunk | ChatResponse]) -> ChatResponse:
+        """Read a stream to its whole response."""
+        return next(item for item in items if isinstance(item, ChatResponse))
+
+    def _stream_reply(self, request: JsonObject) -> Iterator[ChatChunk | ChatResponse]:
+        """Send a request. Yield each chunk of the reply, then the whole reply.
+
+        Raises:
+            ResponseFailed: The reply ended early.
+        """
+        for event in self.client.responses.create(stream=True, **request):
+            if event.type == "response.output_text.delta":
+                yield ChatChunk(text=event.delta)
+            elif event.type == "response.reasoning_summary_text.delta":
+                yield ChatChunk(text=event.delta, is_thought=True)
+            elif event.type == "response.completed":
+                yield self._parse_response(event.response)
+                return
+            elif event.type == "error":
+                raise ResponseFailed(event.code, event.message)
+            elif event.type in ("response.failed", "response.incomplete"):
+                error = event.response.error
+                raise ResponseFailed(
+                    error.code if error else None,
+                    error.message if error else event.type,
+                )
+        raise ResponseFailed(None, "The stream ended early.")
+
+    def _build_request(
+        self,
+        messages: list[Message],
+        system: str | None,
+        tools: list[ToolSchema] | None,
+        text_format: type[BaseModel] | None,
+        model: str | None,
+    ) -> JsonObject:
+        """Build the fields of one request."""
+        # Private in the SDK, but the only way to get a schema OpenAI accepts.
+        from openai.lib._parsing._responses import type_to_text_format_param
+
+        reasoning = {"summary": "auto"}
+        if self._reasoning_effort is not None:
+            reasoning["effort"] = self._reasoning_effort
+        request: JsonObject = {
+            "model": model or self.default_model,
+            "input": [item for m in messages for item in self._build_items(m)],
+            "reasoning": reasoning,
+            "store": False,
+        }
+        if system is not None:
+            request["instructions"] = system
+        if tools:
+            request["tools"] = [
+                {
+                    "type": "namespace",
+                    "name": TOOL_GROUP,
+                    "description": "The app's tools.",
+                    "tools": [self._build_function_tool(tool) for tool in tools],
+                }
+            ]
+        if text_format is not None:
+            request["text"] = {"format": type_to_text_format_param(text_format)}
+        return request
+
+    def _build_items(self, message: Message) -> list[JsonObject]:
+        """Translate one Message. Each tool call is an item of its own."""
+        result = message.tool_result
+        if message.role == "tool" and result:
+            return [
+                {
+                    "type": "function_call_output",
+                    "call_id": result.call_id,
+                    "output": result.output,
+                }
+            ]
+
+        if message.role == "assistant":
+            said = [{"role": "assistant", "content": message.text}]
+            calls = [
+                {
+                    "type": "function_call",
+                    "call_id": call.id,
+                    "namespace": TOOL_GROUP,
+                    "name": call.name,
+                    "arguments": json.dumps(call.arguments),
+                }
+                for call in message.tool_calls
+            ]
+            return [*(said if message.text else []), *calls]
+
+        if not message.attachments:
+            return [{"role": "user", "content": message.text}]
+        return [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "input_text", "text": message.text},
+                    *(self._build_image_part(a.ref) for a in message.attachments),
+                ],
+            }
+        ]
 
     @staticmethod
-    def _build_image_part(image: str) -> JsonObject:
+    def _build_image_part(file: str) -> JsonObject:
         """Build an image part from a local path, a URL or a data URI.
 
-        Local files are inlined, so the history works on any server.
+        Raises:
+            UnsupportedFile: The file is not an image.
         """
-        if image.startswith(("http://", "https://", "data:")):
-            return {"type": "image_url", "image_url": {"url": image}}
-
-        path = Path(image)
-        mime = mimetypes.guess_type(path.name)[0] or "image/png"
-        encoded = base64.b64encode(path.read_bytes()).decode()
-        return {
-            "type": "image_url",
-            "image_url": {"url": f"data:{mime};base64,{encoded}"},
-            FILENAME_KEY: path.name,
-        }
+        url = file
+        if not file.startswith("data:"):
+            is_url = "://" in file
+            suffix = Path(urlparse(file).path if is_url else file).suffix.lower()
+            if suffix not in IMAGE_SUFFIXES:
+                raise UnsupportedFile(
+                    f"{file!r}: this provider only sends images "
+                    f"({', '.join(sorted(IMAGE_SUFFIXES))})."
+                )
+            if not is_url:
+                mime = mimetypes.guess_type(file)[0] or "image/png"
+                encoded = base64.b64encode(Path(file).read_bytes()).decode()
+                url = f"data:{mime};base64,{encoded}"
+        return {"type": "input_image", "detail": "auto", "image_url": url}
 
     @staticmethod
     def _build_function_tool(schema: ToolSchema) -> JsonObject:
-        """Wrap a neutral schema in the Chat Completions function envelope."""
-        # exclude_none, or the API rejects "items": null.
+        """Translate a neutral tool schema into a function tool."""
+        # exclude_none, or the API rejects "items": null. Not strict, because
+        # strict would make every parameter required.
         return {
             "type": "function",
-            "function": schema.model_dump(exclude_none=True),
+            "strict": False,
+            **schema.model_dump(exclude_none=True),
         }
 
     @staticmethod
-    def _parse_response(response: ChatCompletion) -> ChatResponse:
-        """Flatten one Chat Completions choice into a ChatResponse."""
-        message = response.choices[0].message
-
-        tool_calls = [
-            ToolCall(
-                id=call.id,
-                name=call.function.name,
-                arguments=json.loads(call.function.arguments or "{}"),
-            )
-            for call in (message.tool_calls or [])
-            if call.type == "function"
-        ]
-
-        usage = getattr(response, "usage", None)
-
+    def _parse_response(response: Response) -> ChatResponse:
+        """Flatten a whole response into a ChatResponse."""
+        usage = response.usage
         return ChatResponse(
-            text=message.content,
-            tool_calls=tool_calls,
+            text=response.output_text or None,
+            tool_calls=[
+                ToolCall(
+                    id=item.call_id,
+                    name=item.name,
+                    arguments=json.loads(item.arguments or "{}"),
+                )
+                for item in response.output
+                if item.type == "function_call"
+            ],
             usage=Usage(
-                input_tokens=usage.prompt_tokens,
-                output_tokens=usage.completion_tokens,
+                input_tokens=usage.input_tokens,
+                output_tokens=usage.output_tokens,
                 total_tokens=usage.total_tokens,
             )
             if usage
             else None,
-            # Only chat.completions.parse() sets this.
-            parsed=getattr(message, "parsed", None),
             raw=response,
         )

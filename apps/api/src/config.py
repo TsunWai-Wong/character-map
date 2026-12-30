@@ -153,6 +153,19 @@ class Settings(BaseSettings):
     evaluator_max_attempts: PositiveInt
     evaluator_backoff_seconds: NonNegativeFloat
 
+    # From config.toml: the ChatGPT login
+    chatgpt_app_name: NonBlankStr
+    chatgpt_issuer: NonBlankStr
+    chatgpt_authorize_url: NonBlankStr
+    chatgpt_token_url: NonBlankStr
+    chatgpt_revoke_url: NonBlankStr
+    chatgpt_keys_url: NonBlankStr
+    chatgpt_resource: NonBlankStr
+    chatgpt_scopes: list[NonBlankStr]
+    chatgpt_login_file: Path
+    chatgpt_login_timeout_seconds: PositiveFloat
+    chatgpt_refresh_margin_seconds: PositiveFloat
+
     # From config.toml: chat titles
     chat_title_max_chars: PositiveInt
     chat_title_timeout_seconds: PositiveFloat

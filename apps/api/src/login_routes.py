@@ -1,0 +1,80 @@
+"""The routes that sign the user in to ChatGPT and out again."""
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import PlainTextResponse, RedirectResponse
+from pydantic import BaseModel
+
+from agent.providers.chatgpt_login import ChatGPTLogin, LoginFailed
+
+
+class LoginStatus(BaseModel):
+    """Whether the agent needs a ChatGPT login, and whose it has."""
+
+    required: bool
+    signed_in: bool
+    email: str | None
+
+
+class SignOutResult(BaseModel):
+    """How signing out went. It always ends the login on this computer."""
+
+    confirmed_by_openai: bool
+
+
+def build_login_routes(login: ChatGPTLogin, required: bool) -> APIRouter:
+    """Build the routes. The browser opens the first two, and the app the rest.
+
+    Args:
+        login: The login.
+        required: Whether the agent's models use it.
+
+    Returns:
+        The routes.
+    """
+    routes = APIRouter(prefix="/auth", dependencies=[Depends(_require_local)])
+
+    @routes.get("/login")
+    def start_login(request: Request) -> RedirectResponse:
+        """Send the browser to OpenAI's sign-in page."""
+        port = request.scope["server"][1]
+        # OpenAI takes 127.0.0.1 only, not localhost.
+        return RedirectResponse(
+            login.start_login(f"http://127.0.0.1:{port}/auth/callback")
+        )
+
+    @routes.get("/callback")
+    def finish_login(request: Request) -> PlainTextResponse:
+        """Save the login that OpenAI sent the browser back with."""
+        try:
+            login.finish_login(request.query_params)
+        except LoginFailed as error:
+            return PlainTextResponse(str(error), status_code=400)
+        return PlainTextResponse("You are signed in. You can close this tab.")
+
+    @routes.get("/status")
+    def get_status() -> LoginStatus:
+        """Say whether the user is signed in."""
+        email = login.get_email()
+        return LoginStatus(
+            required=required, signed_in=email is not None, email=email or None
+        )
+
+    @routes.delete("/login")
+    def sign_out() -> SignOutResult:
+        """End the login."""
+        return SignOutResult(confirmed_by_openai=login.sign_out())
+
+    return routes
+
+
+def _require_local(request: Request) -> None:
+    """Refuse other computers, because the login pays for every model call.
+
+    The host name is checked too, so a website cannot point its own name here.
+    """
+    client = request.client.host if request.client else ""
+    if client not in ("127.0.0.1", "::1") or request.url.hostname not in (
+        "127.0.0.1",
+        "localhost",
+    ):
+        raise HTTPException(403, "Sign in on the computer that runs the app.")

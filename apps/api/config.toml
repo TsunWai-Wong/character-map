@@ -152,6 +152,24 @@ llm_exhausted_rest_seconds = 30.0
 # only from medium up, and a higher level makes the reply slower.
 gemini_thinking_level = "medium"
 
+# ChatGPT login. The openai provider uses it when OPENAI_API_KEY is not set.
+# The name OpenAI shows the user when they approve the app.
+chatgpt_app_name = "Character Map"
+chatgpt_issuer = "https://auth.openai.com"
+chatgpt_authorize_url = "https://auth.openai.com/api/accounts/authorize"
+chatgpt_token_url = "https://auth.openai.com/api/accounts/oauth/token"
+chatgpt_revoke_url = "https://auth.openai.com/api/accounts/oauth/revoke"
+chatgpt_keys_url = "https://auth.openai.com/.well-known/jwks.json"
+# The API that the login's token is for, and the only place it is sent to.
+chatgpt_resource = "https://api.openai.com/v1"
+# The permission to use the plan is added to these.
+chatgpt_scopes = ["openid", "profile", "email", "offline_access", "resource.invoke"]
+chatgpt_login_file = ".data/chatgpt_login.json"
+# How long the user has to approve the app in the browser.
+chatgpt_login_timeout_seconds = 600.0
+# A token is renewed when it has less than this left. It lasts an hour.
+chatgpt_refresh_margin_seconds = 300.0
+
 # Decider, used only when DECIDER_URL is set
 evaluator_timeout_seconds = 10.0
 evaluator_max_attempts = 3
