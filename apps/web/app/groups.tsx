@@ -40,8 +40,14 @@ const GroupsContext = createContext<{
   setHoveredId: () => {},
 })
 
-function GroupsProvider({ children }: { children: ReactNode }) {
-  const [saved, setSaved] = useState<Group[]>([])
+function GroupsProvider({
+  initialGroups,
+  children,
+}: {
+  initialGroups: Group[]
+  children: ReactNode
+}) {
+  const [saved, setSaved] = useState(initialGroups)
   const [draft, setDraft] = useState<Group | null>(null)
   const [hoveredId, setHoveredId] = useState<string>()
   const activeId = draft?.id ?? hoveredId
