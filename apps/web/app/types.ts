@@ -1,4 +1,4 @@
-import type { Node } from "@xyflow/react"
+import type { Edge, Node } from "@xyflow/react"
 import type { LucideIcon } from "lucide-react"
 
 export type Tool = "node" | "edge" | "group"
@@ -35,6 +35,13 @@ export type Group = {
   name: string
   color: GroupColor
   members: string[]
+}
+
+// The board as it is kept in the browser.
+export type SavedBoard = {
+  nodes: CharacterNodeType[]
+  edges: Edge[]
+  groups: Group[]
 }
 
 // One edit of the board. An item it added has no `before`, and one it removed
