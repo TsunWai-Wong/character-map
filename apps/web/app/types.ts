@@ -97,6 +97,14 @@ export type RequestFailure = { status?: number; payload?: { detail?: unknown } }
 // and the model's token budget.
 export type ContextUsage = { used: number; window: number }
 
+// Whether the agent needs a ChatGPT login, and whose it has. The server's copy
+// is in apps/api/src/login_routes.py.
+export type LoginStatus = {
+  required: boolean
+  signed_in: boolean
+  email: string | null
+}
+
 // A direction or an offset on the board, in flow units.
 export type Vector = { x: number; y: number }
 

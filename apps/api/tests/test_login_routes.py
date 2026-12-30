@@ -18,13 +18,15 @@ def _make_client(
     client: tuple[str, int] = ("127.0.0.1", 50000),
     **overrides: Any,
 ) -> TestClient:
-    """Serve the app to a client on this computer."""
+    """Serve the app to a client on this computer, with no API key by default."""
+    overrides = {"gemini_api_key": None, "openai_api_key": None, **overrides}
     settings = make_settings(**overrides)
     app = create_app(build_agent(settings), settings)
     return TestClient(app, base_url=base_url, client=client, follow_redirects=False)
 
 
 CHAIN = [{"provider": "openai", "model": "gpt-test"}]
+GEMINI = [{"provider": "gemini", "model": "gemini-test"}]
 
 
 @pytest.mark.parametrize(
@@ -33,12 +35,14 @@ CHAIN = [{"provider": "openai", "model": "gpt-test"}]
         ({}, False),
         ({"llm_chain": CHAIN}, True),
         ({"llm_chain": CHAIN, "openai_api_key": "test-key"}, False),
+        ({"llm_chain": [*GEMINI, *CHAIN]}, True),
+        ({"llm_chain": [*GEMINI, *CHAIN], "gemini_api_key": "test-key"}, False),
     ],
 )
 def test_status_says_whether_a_login_is_needed(
     overrides: dict[str, Any], required: bool
 ) -> None:
-    """Only an openai model without a key needs one."""
+    """An openai model needs one, unless a model in the chain has a key."""
     status = _make_client(**overrides).get("/auth/status").json()
     assert status == {"required": required, "signed_in": False, "email": None}
 
@@ -83,9 +87,14 @@ def test_only_this_computer_can_sign_in(caller: dict[str, Any]) -> None:
     assert client.delete("/auth/login").status_code == 403
 
 
-def test_signed_out_run_asks_to_sign_in() -> None:
+@pytest.mark.parametrize("chain", [CHAIN, [*GEMINI, *CHAIN]])
+def test_signed_out_run_asks_to_sign_in(
+    chain: list[dict[str, str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A message sent while signed out gets a clear answer, and sign-out is safe."""
-    client = _make_client(llm_chain=CHAIN)
+    for name in ("GEMINI_API_KEY", "GOOGLE_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    client = _make_client(llm_chain=chain)
     assert client.delete("/auth/login").json() == {"confirmed_by_openai": True}
     run = {
         "threadId": "chat-1",
