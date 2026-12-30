@@ -128,9 +128,10 @@ def create_app(agent: Agent, settings: Settings) -> FastAPI:
         allow_methods=["POST", "DELETE"],
         allow_headers=["*"],
     )
-    needs_login = settings.openai_api_key is None and any(
-        choice.provider == "openai" for choice in agent.llm.chain
-    )
+    keys = {"gemini": settings.gemini_api_key, "openai": settings.openai_api_key}
+    providers = {choice.provider for choice in agent.llm.chain}
+    # A model with a key can answer without the login.
+    needs_login = "openai" in providers and not any(map(keys.get, providers))
     app.include_router(build_login_routes(ChatGPTLogin(settings), needs_login))
 
     def read_file(name: str, data: bytes) -> list[str]:
@@ -460,17 +461,18 @@ def _stream_run(
             )
     except AllModelsFailed as error:
         logger.warning("Run %s in chat %s failed: %s", run.run_id, run.thread_id, error)
-        signed_out = [e for _, e in error.failures if isinstance(e, SignedOut)]
-        if signed_out:
-            end = RunErrorEvent(message=str(signed_out[0]), code="all_models_failed")
-        elif any(
-            classify_error(e) is ErrorClass.RATE_LIMITED for _, e in error.failures
-        ):
+        errors = [e for _, e in error.failures]
+        classes = {classify_error(e) for e in errors}
+        signed_out = [e for e in errors if isinstance(e, SignedOut)]
+        if ErrorClass.RATE_LIMITED in classes:
             end = RunErrorEvent(
                 message="The model has reached its usage limit. Try again in a "
                 "minute, or tomorrow if this keeps happening.",
                 code="rate_limited",
             )
+        # Signing in only helps if no other model was there to answer.
+        elif signed_out and classes == {ErrorClass.UNAVAILABLE}:
+            end = RunErrorEvent(message=str(signed_out[0]), code="all_models_failed")
         else:
             end = RunErrorEvent(
                 message="The model is overloaded or timed out. Try again in a minute.",

@@ -18,6 +18,7 @@ import { cn } from "@workspace/ui/lib/utils"
 
 import { AgentComposer, FADE_IN, FADE_OUT } from "./agent-composer"
 import { ChatMessages } from "./chat-messages"
+import { fetchLogin, PlanBar, SignInButton, signOut } from "./chatgpt-login"
 import { applyEdit, placeBelow, readSelection } from "./graph-state"
 import { GroupsContext } from "./groups"
 import type {
@@ -27,6 +28,7 @@ import type {
   ChatMessage,
   ContextUsage,
   GraphState,
+  LoginStatus,
   Removal,
   RequestFailure,
   Step,
@@ -40,6 +42,9 @@ const FAILED = "The agent couldn't answer. Try again."
 const LOST = "Lost the connection to the agent. Try again."
 const EXPIRED =
   "This chat was idle too long, so the agent no longer remembers its earlier messages. The board is unchanged."
+
+const UNCONFIRMED =
+  "You are signed out here, but OpenAI did not confirm it. You can also disconnect the app in ChatGPT's settings."
 
 // The chat panel on the right. Its top bar can minimize it: the panel shrinks
 // into its corner, leaving just the toggle, while the message box floats to the
@@ -83,6 +88,26 @@ function AgentPanel({
   // What the agent wants to remove, while it waits for a yes or no.
   const [toRemove, setToRemove] = useState<Removal[]>([])
   const [isPending, startTransition] = useTransition()
+  const [login, setLogin] = useState<LoginStatus>()
+  const signedOut = !!login?.required && !login.signed_in
+
+  // Without an answer, the panel stays as it is. The user signs in outside this
+  // page, so it asks again when they come back.
+  useEffect(() => {
+    const checkLogin = () => fetchLogin().then(setLogin, () => {})
+    checkLogin()
+    window.addEventListener("focus", checkLogin)
+    return () => window.removeEventListener("focus", checkLogin)
+  }, [])
+
+  async function endLogin() {
+    try {
+      if (!(await signOut())) add("warning", UNCONFIRMED)
+      setLogin(await fetchLogin())
+    } catch {
+      add("warning", "Couldn't sign out. Try again.")
+    }
+  }
 
   function add(
     role: "agent" | "warning",
@@ -136,7 +161,7 @@ function AgentPanel({
 
   function send(text: string) {
     const prompt = text.trim()
-    if (!prompt || isPending) return
+    if (!prompt || isPending || signedOut) return
 
     startTransition(async () => {
       // The whole queue, so a new browser's first run never races an upload
@@ -300,7 +325,7 @@ function AgentPanel({
             // The server explains a daily limit, models at their usage limit,
             // models that are down, or a reply that broke. Other errors are not
             // for the user.
-            onRunErrorEvent: ({ event }) =>
+            onRunErrorEvent: ({ event }) => {
               add(
                 "agent",
                 event.code === "busy" ||
@@ -309,7 +334,10 @@ function AgentPanel({
                   event.code === "reply_broken"
                   ? event.message
                   : FAILED
-              ),
+              )
+              // The login may have ended.
+              fetchLogin().then(setLogin, () => {})
+            },
           }
         )
       } catch (error) {
@@ -369,11 +397,29 @@ function AgentPanel({
               minimized ? FADE_OUT : FADE_IN
             )}
           >
-            <ChatMessages
-              messages={messages}
-              toRemove={toRemove}
-              onAnswerRemoval={answerRemoval}
-            />
+            {(messages.length > 0 || !signedOut) && (
+              <ChatMessages
+                messages={messages}
+                toRemove={toRemove}
+                onAnswerRemoval={answerRemoval}
+              />
+            )}
+            {/* In the middle of an empty chat, or under its messages. */}
+            {signedOut && (
+              <div
+                className={cn(
+                  "flex flex-col items-center justify-center gap-3 p-5",
+                  messages.length === 0 && "flex-1"
+                )}
+              >
+                <SignInButton />
+                <p className="text-center text-xs text-am-secondary-label">
+                  The agent runs on your ChatGPT plan.
+                  <br />
+                  You can edit the map without it.
+                </p>
+              </div>
+            )}
 
             {/* Suggestions only fill the empty state, leaving the chat more room. */}
             <div className="flex flex-col gap-0.5 px-4">
@@ -382,6 +428,7 @@ function AgentPanel({
                   <Button
                     key={query}
                     variant="ghost"
+                    disabled={signedOut}
                     onClick={() => send(query)}
                     className="h-auto justify-start gap-2.5 px-2 py-1.5 text-left whitespace-normal text-am-secondary-label"
                   >
@@ -390,6 +437,13 @@ function AgentPanel({
                   </Button>
                 ))}
             </div>
+            {login?.required && login.signed_in && (
+              <PlanBar
+                email={login.email}
+                busy={isPending}
+                onSignOut={endLogin}
+              />
+            )}
             {/* Room for the docked message box, which sits over the panel. */}
             <div
               className={cn("shrink-0", attachments.length ? "h-43" : "h-34")}
@@ -407,6 +461,7 @@ function AgentPanel({
         onSend={() => send(draft)}
         busy={isPending}
         minimized={minimized}
+        signedOut={signedOut}
         contextUsed={contextUsed}
       />
     </>
@@ -425,7 +480,8 @@ function appendText(messages: ChatMessage[], id: string, delta: string) {
 // What to tell the user when a request failed. The server gives a reason for
 // its own refusals, such as a chat that already has a run going.
 function describeFailure(failure?: RequestFailure) {
-  if (typeof failure?.payload?.detail === "string") return failure.payload.detail
+  if (typeof failure?.payload?.detail === "string")
+    return failure.payload.detail
   return failure?.status ? FAILED : LOST
 }
 

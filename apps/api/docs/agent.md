@@ -152,7 +152,7 @@ must accept a thinking level.
 ### OpenAI and the ChatGPT login
 
 The `openai` provider calls the Responses API. To use it, set `LLM_CHAIN` to
-`[{"provider":"openai","model":"gpt-6.3-astra"}]`. A server that only has Chat
+`[{"provider":"openai","model":"gpt-6.1-terra"}]`. A server that only has Chat
 Completions does not work with it.
 
 With `OPENAI_API_KEY`, calls are billed to the key. Without it, they use the
@@ -162,7 +162,9 @@ a preview for open-source apps that run on the user's computer.
 
 - `GET /auth/login` sends the browser to OpenAI, which sends it back to
   `/auth/callback`.
-- `GET /auth/status` says whether a login is `required`, and who is signed in.
+- `GET /auth/status` says whether a login is `required`, and who is signed in. It
+  is required when `LLM_CHAIN` has an `openai` model and none of its models has an
+  API key. The chat panel then shows "Continue with ChatGPT" until the user signs in.
 - `DELETE /auth/login` signs out.
 
 These routes answer only to the computer the API runs on, because one login pays

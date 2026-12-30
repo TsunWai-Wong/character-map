@@ -26,12 +26,14 @@ function AttachMenu({
   open,
   onOpenChange,
   onPick,
+  disabled,
   anchor,
   className,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   onPick: (files: File[]) => void
+  disabled: boolean
   anchor: ComponentProps<typeof PopoverContent>["anchor"]
   className?: string
 }) {
@@ -43,6 +45,7 @@ function AttachMenu({
         <PopoverTrigger
           render={<Button variant="ghost" size="icon" />}
           aria-label="Add files"
+          disabled={disabled}
           // Keeps the focus in the field. Losing it shrinks the box, which
           // would move this button away before the click lands.
           onMouseDown={(event) => event.preventDefault()}
