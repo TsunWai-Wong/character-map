@@ -39,7 +39,7 @@ class CharacterService:
             fandom: Reads Fandom wikis.
             tvmaze: Reads TV casts.
             tmdb: Reads movie casts. None skips it.
-            settings: Gives the language, search filter and size, section names,
+            settings: Gives the language, search filter and sizes, section names,
                 category words and the most characters per call.
         """
         self._wikipedia = wikipedia
@@ -48,6 +48,7 @@ class CharacterService:
         self._tmdb = tmdb
         self._language = settings.wikipedia_language
         self._movie_filter = settings.wikipedia_search_filters["movie"]
+        self._article_limit = settings.wikipedia_search_limit
         self._cast_sections = settings.cast_section_names
         self._animation_category = settings.wikipedia_animation_category
         self._search_limit = settings.fandom_search_limit
@@ -108,8 +109,8 @@ class CharacterService:
         Raises:
             ProviderError: A call failed or a reply was malformed.
         """
-        page = self._wikipedia.search_page(
-            self._language, f"{movie} {self._movie_filter}"
+        page = self._wikipedia.find_article(
+            self._language, movie, self._movie_filter, self._article_limit
         )
         section = read_section(page.wikitext, self._cast_sections) if page else None
         animated = rf"\[\[Category:[^\]]*{re.escape(self._animation_category)}"
