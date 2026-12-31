@@ -1,3 +1,4 @@
+import Link from "next/link"
 import { Menu } from "lucide-react"
 
 import { Button } from "@workspace/ui/components/button"
@@ -5,8 +6,8 @@ import { Button } from "@workspace/ui/components/button"
 import { LogoIcon } from "@/components/logo"
 import { UNTITLED } from "@/lib/saved-boards"
 
-// The bar at the top left: the button for the boards panel, the app's icon, then
-// the title.
+// The bar at the top left: the button for the boards panel, the app's icon, which
+// goes to the home page, then the title.
 function GraphTitle({
   title,
   onChange,
@@ -30,7 +31,14 @@ function GraphTitle({
       >
         <Menu className="size-5" strokeWidth={1.9} />
       </Button>
-      <LogoIcon className="size-7" />
+      <Link
+        href="/"
+        aria-label="Home"
+        title="Home"
+        className="rounded-lg transition-opacity outline-none hover:opacity-80 focus-visible:ring-3 focus-visible:ring-ring/50"
+      >
+        <LogoIcon className="size-7" />
+      </Link>
       <input
         value={title}
         aria-label="Graph title"
