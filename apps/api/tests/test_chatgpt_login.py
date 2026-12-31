@@ -65,24 +65,30 @@ def _make_login(**overrides: Any) -> tuple[ChatGPTLogin, FakeOpenAI, Path]:
     return login, openai, settings.chatgpt_login_file
 
 
-def _start(login: ChatGPTLogin) -> dict[str, str]:
+def _start(login: ChatGPTLogin, other_account: bool = False) -> dict[str, str]:
     """Start a sign-in, and return the query of the page to open."""
-    url = login.start_login("http://127.0.0.1:8000/auth/callback")
+    url = login.start_login("http://127.0.0.1:8000/auth/callback", other_account)
     return {name: values[0] for name, values in parse_qs(urlparse(url).query).items()}
 
 
-def _sign_in(login: ChatGPTLogin, openai: FakeOpenAI, **claims: Any) -> dict[str, str]:
+def _sign_in(
+    login: ChatGPTLogin,
+    openai: FakeOpenAI,
+    app_id: str = "app-1",
+    other_account: bool = False,
+    **claims: Any,
+) -> dict[str, str]:
     """Sign in, with any claims replaced. Returns the query of the page."""
-    query = _start(login)
+    query = _start(login, other_account)
     openai.claims = {
         **openai.claims,
         "iss": openai.settings.chatgpt_issuer,
-        "aud": "app-1",
+        "aud": app_id,
         "exp": time.time() + 60,
         "nonce": query["nonce"],
         **claims,
     }
-    login.finish_login({"state": query["state"], "code": "code", "client_id": "app-1"})
+    login.finish_login({"state": query["state"], "code": "code", "client_id": app_id})
     return query
 
 
@@ -263,6 +269,29 @@ def test_another_account_is_refused() -> None:
     login, openai, _ = _make_login()
     _sign_in(login, openai)
     login.sign_out()
-    with pytest.raises(LoginFailed, match="used before"):
+    with pytest.raises(LoginFailed, match="Use another account"):
         _sign_in(login, openai, sub="user-2")
     assert login.get_email() is None
+
+
+def test_user_can_switch_accounts() -> None:
+    """Another account gets an app id of its own, and replaces the first."""
+    login, openai, path = _make_login()
+    assert not login.has_account()
+    host = _sign_in(login, openai)["ext_agent_host_id"]
+    login.sign_out()
+    assert login.has_account()
+
+    # Not finished, so the first account still signs in with its app id.
+    query = _start(login, other_account=True)
+    assert query["client_id"] == "dynamic_agent_client"
+    assert query["agent_name_hint"] == "Link"
+    assert query["ext_agent_host_id"] == host
+    assert _start(login)["client_id"] == "app-1"
+
+    second = {"app_id": "app-2", "sub": "user-2", "email": "trinity@example.com"}
+    _sign_in(login, openai, other_account=True, **second)
+    assert login.get_email() == "trinity@example.com"
+    login.sign_out()
+    assert _start(login)["client_id"] == "app-2"
+    assert "app-1" not in path.read_text()

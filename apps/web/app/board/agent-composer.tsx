@@ -37,6 +37,7 @@ function AgentComposer({
   busy,
   minimized,
   signedOut,
+  usesPlan,
   contextUsed,
 }: {
   draft: string
@@ -48,6 +49,8 @@ function AgentComposer({
   busy: boolean
   minimized: boolean
   signedOut: boolean
+  // Whether the agent runs on the user's ChatGPT plan.
+  usesPlan: boolean
   // How full the model's context window is, from 0 to 1.
   contextUsed: number
 }) {
@@ -157,7 +160,12 @@ function AgentComposer({
             }}
             className="min-h-0 flex-1 border-none px-2 shadow-none focus-visible:ring-0"
           />
-          <div className="flex items-center justify-end gap-2">
+          <div className="relative flex items-center justify-end gap-2">
+            {usesPlan && (
+              <span className="pointer-events-none absolute inset-x-0 text-center text-xs text-am-secondary-label">
+                Using ChatGPT plan
+              </span>
+            )}
             <ContextRing used={contextUsed} />
             <Button
               type="submit"

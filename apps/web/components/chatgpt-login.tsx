@@ -9,10 +9,6 @@ import type { LoginStatus } from "./types"
 
 // The routes in apps/api/src/login_routes.py.
 const AUTH_URL = `${process.env.NEXT_PUBLIC_AGENT_API_URL}/auth`
-const USAGE_URL = "https://chatgpt.com/settings/usage"
-
-const UNCONFIRMED =
-  "You are signed out here, but OpenAI did not confirm it. You can also disconnect the app in ChatGPT's settings."
 
 const inter = Inter({ subsets: ["latin"], weight: "500" })
 
@@ -37,33 +33,25 @@ function SignInButton({ className }: { className?: string }) {
   )
 }
 
-// Says that the agent runs on the user's plan, above the message box.
-function PlanBar({
-  email,
-  busy,
-  onSignOut,
-}: {
-  email: string | null
-  busy: boolean
-  onSignOut: () => void
-}) {
+// For under the sign-in button, which takes only the account that signed in
+// before. Once this sign-in works, the app forgets that account.
+function OtherAccountLink() {
   return (
-    <div className="flex items-center gap-1 px-4 text-xs text-am-secondary-label">
-      <span title={email ?? undefined} className="mr-auto pl-2">
-        Using ChatGPT plan
-      </span>
-      <Button
-        variant="ghost"
-        size="xs"
-        nativeButton={false}
-        render={<a href={USAGE_URL} target="_blank" rel="noreferrer" />}
-      >
-        Manage usage
-      </Button>
-      <Button variant="ghost" size="xs" disabled={busy} onClick={onSignOut}>
-        Sign out
-      </Button>
-    </div>
+    <Button
+      variant="ghost"
+      size="xs"
+      nativeButton={false}
+      render={
+        <a
+          href={`${AUTH_URL}/login?other_account=true`}
+          target="_blank"
+          rel="noreferrer"
+        />
+      }
+      className="text-am-secondary-label"
+    >
+      Use another account
+    </Button>
   )
 }
 
@@ -80,4 +68,4 @@ async function signOut(): Promise<boolean> {
   return (await response.json()).confirmed_by_openai
 }
 
-export { fetchLogin, PlanBar, SignInButton, signOut, UNCONFIRMED }
+export { fetchLogin, OtherAccountLink, SignInButton, signOut }

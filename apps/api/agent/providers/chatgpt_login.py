@@ -67,7 +67,7 @@ class LoginRecord(BaseModel):
 
     # Names this computer to OpenAI. It stays the same across sign-ins.
     host_id: str
-    # OpenAI gives these at the first sign-in. The next one must match them.
+    # OpenAI gives these at an account's first sign-in. Its next one reuses them.
     client_id: str | None = None
     subject: str | None = None
 
@@ -104,11 +104,13 @@ class ChatGPTLogin:
         self._client = httpx.Client(timeout=settings.http_timeout_s)
         self._attempts: dict[str, LoginAttempt] = {}
 
-    def start_login(self, redirect_uri: str) -> str:
+    def start_login(self, redirect_uri: str, other_account: bool = False) -> str:
         """Begin a sign-in.
 
         Args:
             redirect_uri: Where the browser comes back to, on 127.0.0.1.
+            other_account: Whether to take any account, instead of the one that
+                signed in before. That one is forgotten once this sign-in works.
 
         Returns:
             The OpenAI page to open in the browser.
@@ -117,6 +119,7 @@ class ChatGPTLogin:
         with self._lock_file():
             record = self._load_record()
             self._save_record(record)
+        client_id = None if other_account else record.client_id
 
         for state, attempt in list(self._attempts.items()):
             if self._is_old(attempt):
@@ -124,7 +127,7 @@ class ChatGPTLogin:
 
         state, nonce, verifier = (secrets.token_urlsafe(48) for _ in range(3))
         self._attempts[state] = LoginAttempt(
-            client_id=record.client_id,
+            client_id=client_id,
             nonce=nonce,
             verifier=verifier,
             redirect_uri=redirect_uri,
@@ -132,7 +135,7 @@ class ChatGPTLogin:
         )
         digest = hashlib.sha256(verifier.encode()).digest()
         query = {
-            "client_id": record.client_id or NEW_CLIENT,
+            "client_id": client_id or NEW_CLIENT,
             "ext_agent_host_id": record.host_id,
             "response_type": "code",
             "redirect_uri": redirect_uri,
@@ -143,7 +146,7 @@ class ChatGPTLogin:
             "code_challenge_method": "S256",
             "code_challenge": base64.urlsafe_b64encode(digest).rstrip(b"=").decode(),
         }
-        if record.client_id is None:
+        if client_id is None:
             query["agent_name_hint"] = settings.chatgpt_app_name
         return f"{settings.chatgpt_authorize_url}?{urlencode(query)}"
 
@@ -185,16 +188,20 @@ class ChatGPTLogin:
 
         with self._lock_file():
             record = self._load_record()
-            if record.subject not in (None, claims["sub"]):
-                raise LoginFailed("Sign in with the ChatGPT account you used before.")
+            # An app id belongs to one account.
+            if attempt.client_id and record.subject != claims["sub"]:
+                raise LoginFailed(
+                    "This is not the ChatGPT account you used before. To switch, "
+                    'choose "Use another account" in the app.'
+                )
             identity = {
                 "client_id": client_id,
                 "subject": claims["sub"],
                 "email": claims.get("email"),
             }
-            self._save_record(
-                self._add_tokens(record.model_copy(update=identity), tokens.json())
-            )
+            # Without the old tokens, which may be another account's.
+            record = self._drop_tokens(record).model_copy(update=identity)
+            self._save_record(self._add_tokens(record, tokens.json()))
 
     def get_access_token(self) -> str:
         """Return a token for one model call, renewed if it is about to end.
@@ -236,6 +243,10 @@ class ChatGPTLogin:
         """Return the account's email, or None when nobody is signed in."""
         record = self._load_record()
         return (record.email or "") if record.access_token else None
+
+    def has_account(self) -> bool:
+        """Say whether an account has signed in before, even if it is out now."""
+        return self._load_record().client_id is not None
 
     def sign_out(self) -> bool:
         """End the login here and at OpenAI.
