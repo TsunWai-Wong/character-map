@@ -32,7 +32,7 @@ GEMINI = [{"provider": "gemini", "model": "gemini-test"}]
 @pytest.mark.parametrize(
     ("overrides", "required"),
     [
-        ({}, False),
+        ({"llm_chain": GEMINI}, False),
         ({"llm_chain": CHAIN}, True),
         ({"llm_chain": CHAIN, "openai_api_key": "test-key"}, False),
         ({"llm_chain": [*GEMINI, *CHAIN]}, True),
@@ -44,7 +44,12 @@ def test_status_says_whether_a_login_is_needed(
 ) -> None:
     """An openai model needs one, unless a model in the chain has a key."""
     status = _make_client(**overrides).get("/auth/status").json()
-    assert status == {"required": required, "signed_in": False, "email": None}
+    assert status == {
+        "required": required,
+        "signed_in": False,
+        "email": None,
+        "has_account": False,
+    }
 
 
 def test_login_comes_back_to_this_server() -> None:
@@ -56,6 +61,21 @@ def test_login_comes_back_to_this_server() -> None:
     assert parse_qs(url.query)["redirect_uri"] == [
         "http://127.0.0.1:8123/auth/callback"
     ]
+
+
+def test_login_can_ask_for_another_account(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The link in the app says whether to take any account."""
+    asked = []
+
+    def start_login(self: ChatGPTLogin, redirect_uri: str, other_account: bool) -> str:
+        asked.append(other_account)
+        return "https://auth.openai.com"
+
+    monkeypatch.setattr(ChatGPTLogin, "start_login", start_login)
+    client = _make_client()
+    client.get("/auth/login")
+    client.get("/auth/login?other_account=true")
+    assert asked == [False, True]
 
 
 def test_callback_tells_the_user_how_it_went(monkeypatch: pytest.MonkeyPatch) -> None:

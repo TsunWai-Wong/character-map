@@ -12,7 +12,7 @@
 1. **Test the risky part first.** A throwaway script logs in with your account, then makes one tool call and one block answer. If OpenAI refuses your plan or region, or our tools, we stop and rethink.
 2. **Provider:** change `agent/providers/openai_provider.py` from Chat Completions to the streamed Responses API, and add the structured reply that chat titles need. It uses `OPENAI_API_KEY` if set, or else the ChatGPT login. No new provider file. Local servers that only have Chat Completions stop working; nothing uses one today.
 3. **Login:** add `agent/providers/chatgpt_login.py`, and `src/login_routes.py` with login, callback, status and sign-out routes. Tokens go in a file only the user can read, and refresh by themselves.
-4. **Chat panel:** when signed out, show "Continue with ChatGPT" and turn off sending. When signed in, show "Using ChatGPT plan", "Manage usage" and "Sign out". With Gemini, nothing changes.
+4. **Chat panel:** when signed out, show "Continue with ChatGPT" and turn off sending. When signed in, show "Using ChatGPT plan" in the message box. "Manage usage" and "Sign out" are in Settings on the home page. After signing out, "Continue with ChatGPT" takes the same account, and "Use another account" replaces it. With Gemini, nothing changes.
 5. **Web build:** set Next.js to static export with unoptimized images. The API serves that folder when `WEB_DIR` is set.
 6. **Mac app:** add `apps/desktop`, a Tauri app with one `main.rs`. It uses macOS's own web view, so the app is 60 MB. The first version used Electron, which brings its own copy of Chrome, and was 305 MB. The app starts and stops the API, opens login in the normal browser, and keeps files in `~/Library/Application Support`. It also lifts the daily call caps and the 60-second document wait, which exist for Gemini's free tier.
 7. **DMG:** PyInstaller packs the API and Tauri makes the DMG, with one `pnpm dist` command. Apple silicon only.
@@ -29,4 +29,4 @@
 - **Sharing:** without a paid Apple Developer account, other people must allow the app in System Settings. Start unsigned.
 - **New packages:** `@tauri-apps/cli` (and Rust, to build the app), `pyinstaller` and `pyjwt` (checks the login token) are OK to add.
 
-**Left out:** auto-update, Windows, Intel Macs, a model picker, switching ChatGPT accounts.
+**Left out:** auto-update, Windows, Intel Macs, a model picker, keeping several ChatGPT accounts at once.

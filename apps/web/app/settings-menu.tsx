@@ -12,11 +12,16 @@ import {
 
 import {
   fetchLogin,
+  OtherAccountLink,
   SignInButton,
   signOut,
-  UNCONFIRMED,
 } from "@/components/chatgpt-login"
 import type { LoginStatus } from "@/components/types"
+
+const USAGE_URL = "https://chatgpt.com/settings/usage"
+
+const UNCONFIRMED =
+  "You are signed out here, but OpenAI did not confirm it. You can also disconnect the app in ChatGPT's settings."
 
 function SettingsMenu() {
   return (
@@ -71,22 +76,32 @@ function LoginSettings() {
       <h2 className="font-semibold text-am-label">ChatGPT account</h2>
       {login === null && (
         <p className="text-xs text-am-secondary-label">
-          Couldn&apos;t reach the agent&apos;s server, so you can&apos;t sign in
-          or out now.
+          {isOnThisComputer()
+            ? "Couldn't reach the agent's server, so you can't sign in or out now."
+            : "Signing in with ChatGPT isn't supported in the web version. To use your ChatGPT plan, open Link on your Mac."}
         </p>
       )}
       {login?.signed_in && (
-        <div className="flex items-center justify-between gap-2">
+        <>
           <span
             title={login.email ?? undefined}
             className="truncate text-am-secondary-label"
           >
             {login.email ?? "Signed in"}
           </span>
-          <Button variant="secondary" disabled={isBusy} onClick={endLogin}>
-            Sign out
-          </Button>
-        </div>
+          <div className="grid grid-cols-2 gap-2">
+            <Button
+              variant="secondary"
+              nativeButton={false}
+              render={<a href={USAGE_URL} target="_blank" rel="noreferrer" />}
+            >
+              Manage usage
+            </Button>
+            <Button variant="secondary" disabled={isBusy} onClick={endLogin}>
+              Sign out
+            </Button>
+          </div>
+        </>
       )}
       {login && !login.signed_in && (
         <>
@@ -96,6 +111,7 @@ function LoginSettings() {
               : "The agent already works with an API key, so signing in is optional."}
           </p>
           <SignInButton className="w-full" />
+          {login.has_account && <OtherAccountLink />}
         </>
       )}
       {warning && (
@@ -105,6 +121,12 @@ function LoginSettings() {
       )}
     </>
   )
+}
+
+// OpenAI allows the sign-in only in an app that runs on the user's computer. The
+// server checks this too, in apps/api/src/login_routes.py.
+function isOnThisComputer() {
+  return ["127.0.0.1", "localhost"].includes(location.hostname)
 }
 
 export { SettingsMenu }

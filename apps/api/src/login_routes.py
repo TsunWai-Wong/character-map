@@ -13,6 +13,8 @@ class LoginStatus(BaseModel):
     required: bool
     signed_in: bool
     email: str | None
+    # Whether an account has signed in before, so there is one to switch from.
+    has_account: bool
 
 
 class SignOutResult(BaseModel):
@@ -34,12 +36,12 @@ def build_login_routes(login: ChatGPTLogin, required: bool) -> APIRouter:
     routes = APIRouter(prefix="/auth", dependencies=[Depends(_require_local)])
 
     @routes.get("/login")
-    def start_login(request: Request) -> RedirectResponse:
+    def start_login(request: Request, other_account: bool = False) -> RedirectResponse:
         """Send the browser to OpenAI's sign-in page."""
         port = request.scope["server"][1]
         # OpenAI takes 127.0.0.1 only, not localhost.
         return RedirectResponse(
-            login.start_login(f"http://127.0.0.1:{port}/auth/callback")
+            login.start_login(f"http://127.0.0.1:{port}/auth/callback", other_account)
         )
 
     @routes.get("/callback")
@@ -56,7 +58,10 @@ def build_login_routes(login: ChatGPTLogin, required: bool) -> APIRouter:
         """Say whether the user is signed in."""
         email = login.get_email()
         return LoginStatus(
-            required=required, signed_in=email is not None, email=email or None
+            required=required,
+            signed_in=email is not None,
+            email=email or None,
+            has_account=login.has_account(),
         )
 
     @routes.delete("/login")

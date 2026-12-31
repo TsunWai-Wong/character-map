@@ -4,4 +4,5 @@ export type LoginStatus = {
   required: boolean
   signed_in: boolean
   email: string | null
+  has_account: boolean
 }

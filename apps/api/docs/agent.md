@@ -161,7 +161,7 @@ ChatGPT plan of the user who signed in. This is OpenAI's
 a preview for open-source apps that run on the user's computer.
 
 - `GET /auth/login` sends the browser to OpenAI, which sends it back to
-  `/auth/callback`.
+  `/auth/callback`. With `?other_account=true`, any account can sign in.
 - `GET /auth/status` says whether a login is `required`, and who is signed in. It
   is required when `LLM_CHAIN` has an `openai` model and none of its models has an
   API key. The chat panel then shows "Continue with ChatGPT" until the user signs in.
@@ -170,8 +170,9 @@ a preview for open-source apps that run on the user's computer.
 These routes answer only to the computer the API runs on, because one login pays
 for every chat. It is kept in `chatgpt_login_file`, which only its owner can read,
 and is renewed as needed. Signing out keeps the ids of the app and the account, as
-OpenAI asks, so the next sign-in must use the same account. To use another one,
-sign out and delete the file.
+OpenAI asks, so the same account can sign in again with no new setup. "Use another
+account" registers the app again for the new account, and forgets the old one once
+that sign-in works.
 
 ## Not used by this agent
 

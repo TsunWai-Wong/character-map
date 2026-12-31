@@ -11,10 +11,8 @@ import { cn } from "@workspace/ui/lib/utils"
 
 import {
   fetchLogin,
-  PlanBar,
+  OtherAccountLink,
   SignInButton,
-  signOut,
-  UNCONFIRMED,
 } from "@/components/chatgpt-login"
 import type { LoginStatus } from "@/components/types"
 
@@ -111,15 +109,6 @@ function AgentPanel({
       await work()
     } finally {
       setIsBusy(false)
-    }
-  }
-
-  async function endLogin() {
-    try {
-      if (!(await signOut())) add("warning", UNCONFIRMED)
-      setLogin(await fetchLogin())
-    } catch {
-      add("warning", "Couldn't sign out. Try again.")
     }
   }
 
@@ -429,6 +418,7 @@ function AgentPanel({
                 )}
               >
                 <SignInButton />
+                {login.has_account && <OtherAccountLink />}
                 <p className="text-center text-xs text-am-secondary-label">
                   The agent runs on your ChatGPT plan.
                   <br />
@@ -453,9 +443,6 @@ function AgentPanel({
                   </Button>
                 ))}
             </div>
-            {login?.required && login.signed_in && (
-              <PlanBar email={login.email} busy={isBusy} onSignOut={endLogin} />
-            )}
             {/* Room for the docked message box, which sits over the panel. */}
             <div
               className={cn("shrink-0", attachments.length ? "h-43" : "h-34")}
@@ -474,6 +461,7 @@ function AgentPanel({
         busy={isBusy}
         minimized={minimized}
         signedOut={signedOut}
+        usesPlan={!!login?.required && login.signed_in}
         contextUsed={contextUsed}
       />
     </>
