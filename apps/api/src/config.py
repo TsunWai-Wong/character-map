@@ -115,6 +115,7 @@ class Settings(BaseSettings):
     http_retries: NonNegativeInt
     http_backoff_s: NonNegativeFloat
     http_max_retry_wait_s: NonNegativeFloat
+    http_retry_codes: list[NonBlankStr]
     cache_dir: Path
     cache_ttl_wikipedia_s: NonNegativeInt
     cache_ttl_fandom_s: NonNegativeInt
