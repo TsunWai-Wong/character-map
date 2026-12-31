@@ -461,7 +461,7 @@ function AgentPanel({
         busy={isBusy}
         minimized={minimized}
         signedOut={signedOut}
-        usesPlan={!!login?.required && login.signed_in}
+        usesPlan={!!login?.uses_plan}
         contextUsed={contextUsed}
       />
     </>
