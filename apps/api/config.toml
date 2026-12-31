@@ -7,6 +7,12 @@ http_retries = 2
 http_backoff_s = 1.0
 # Wikipedia sends Retry-After: 3 when it rate limits.
 http_max_retry_wait_s = 10.0
+# Wikipedia and Fandom send these errors with HTTP 200 when their search is busy.
+# Other codes fail at once.
+http_retry_codes = [
+    "cirrussearch-too-busy-error",
+    'internal_api_error_Fandom\UnifiedSearch\Gateway\FailedToCallUnifiedSearch',
+]
 cache_dir = ".cache/http"
 
 # How long responses stay fresh, in seconds. 0 turns caching off.

@@ -73,3 +73,6 @@ try the title ("Breaking Bad" → `breakingbad`), then the title without "The", 
 
 Wikipedia answers bursts with HTTP 429 and `Retry-After: 3`, and asks
 clients to name themselves with a contact in `APP_USER_AGENT`.
+
+When their search is busy, Wikipedia and Fandom send an error with HTTP 200. The
+codes in `http_retry_codes` are retried like a 429.
