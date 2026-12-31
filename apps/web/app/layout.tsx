@@ -12,7 +12,7 @@ const fontMono = Geist_Mono({
 })
 
 export const metadata: Metadata = {
-  title: "Gen UI",
+  title: "Link",
 }
 
 export default function RootLayout({

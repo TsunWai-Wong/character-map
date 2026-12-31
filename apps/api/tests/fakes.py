@@ -63,8 +63,10 @@ def make_settings(**overrides: Any) -> Settings:
     Returns:
         The settings.
     """
-    # A new folder, so no test reads or deletes the real documents.
-    overrides.setdefault("documents_dir", Path(tempfile.mkdtemp()))
+    # A new folder, so no test reads or deletes the real documents or login.
+    folder = Path(tempfile.mkdtemp())
+    overrides.setdefault("documents_dir", folder / "documents")
+    overrides.setdefault("chatgpt_login_file", folder / "login.json")
     overrides.setdefault("document_chunk_interval_seconds", 0.0)
     return Settings(
         app_user_agent="gen-ui-tests",

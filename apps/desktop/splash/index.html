@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Link</title>
+    <style>
+      /* White like the home page, so nothing flashes between the two. */
+      html {
+        background: #fff;
+        color-scheme: light;
+      }
+      body {
+        display: grid;
+        place-items: center;
+        height: 100vh;
+        margin: 0;
+        overflow: hidden;
+        cursor: default;
+      }
+      svg {
+        width: min(52vw, 666px);
+      }
+    </style>
+  </head>
+  <body>
+    <svg role="img" aria-label="Link" viewBox="-476.5 -193 1575 886">
+      <defs>
+        <clipPath id="doors"><rect id="gap" y="60" height="380" /></clipPath>
+      </defs>
+      <g id="logo" fill="#14213D">
+        <path
+          id="shaft"
+          d="M27 292 H-7 A80 80 0 0 0 -87 372 A398.5 180 0 0 0 710 372 A80 80 0 0 0 630 292 H457"
+          fill="none"
+          stroke="#FF6B1A"
+          stroke-width="34"
+        />
+        <path id="head" d="M0 0 L98 -108 H166 L68 0 L166 108 H98 Z" />
+        <g clip-path="url(#doors)">
+          <circle cx="125" cy="129" r="31" />
+          <rect x="98" y="184" width="54" height="216" />
+          <path
+            d="M196 184 H246 V213 C258 192 280 179 309 179 C357 179 386 211 386 262 V400 H332 V274 C332 244 317 227 292 227 C267 227 250 245 250 276 V400 H196 Z"
+          />
+        </g>
+        <rect id="l" />
+        <rect id="k" />
+      </g>
+    </svg>
+    <script>
+      // When each move starts and ends, in seconds before SPEED.
+      const TIME = {
+        line: [0, 0.45], // a single line grows
+        doors: [0.8, 1.75], // it splits into l and the stem of k
+        arrow: [1.95, 3.35], // the arrow leaves l, loops under, reaches k
+        hit: [3.35, 3.75], // k gives a little when the tip lands
+        color: [3.45, 3.8], // the tip turns from orange to navy
+        shaft: [3.45, 4.15], // the arrow's line disappears into its tip
+      }
+      const END = 4.55
+      const SPEED = 1.75
+      const FADE_MS = 200
+
+      const lerp = (a, b, p) => a + (b - a) * p
+      const clamp = (p) => Math.min(1, Math.max(0, p))
+      const part = (t, [from, to]) => clamp((t - from) / (to - from))
+      const easeOut = (p) => 1 - Math.pow(1 - p, 3)
+      const easeInOut = (p) =>
+        p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2
+      const smooth = (p) => p * p * (3 - 2 * p)
+
+      function set(id, attributes) {
+        const element = document.getElementById(id)
+        for (const name in attributes)
+          element.setAttribute(name, attributes[name])
+        return element
+      }
+
+      function draw(t) {
+        // One line, then two doors that open from its middle.
+        const height = 300 * easeOut(part(t, TIME.line))
+        const open = easeInOut(part(t, TIME.doors))
+        const stem = lerp(27, 54, open)
+        const hit = part(t, TIME.hit)
+        const push = -9 * Math.sin(Math.PI * hit) * (1 - hit)
+        const lx = lerp(215, 0, open)
+        const kx = lerp(242, 430, open) + push
+        const y = 250 - height / 2
+        set("l", { x: lx, y, width: open ? stem : 54, height })
+        set("k", { x: kx, y, width: stem, height })
+        // i and n stay 22 units clear of the doors, so the cut reads as a cut.
+        set("gap", {
+          x: lx + stem + 22,
+          width: Math.max(0, kx - lx - stem - 44),
+        })
+
+        // The arrow: its tip and the notch behind it both ride on the curve.
+        const shaft = document.getElementById("shaft")
+        const total = shaft.getTotalLength()
+        const go = part(t, TIME.arrow)
+        const at = total * lerp(smooth(go), go * go, 0.35)
+        const size =
+          0.6 * easeOut(clamp(at / 180)) +
+          0.4 * smooth(clamp((at / total - 0.82) / 0.17))
+        const tip = shaft.getPointAtLength(at)
+        const notch = shaft.getPointAtLength(Math.max(0, at - 68 * size))
+        const turn =
+          (Math.atan2(notch.y - tip.y, notch.x - tip.x) * 180) / Math.PI
+        const navy = part(t, TIME.color) * 100
+        set("head", {
+          display: go > 0 ? "inline" : "none",
+          transform: `translate(${tip.x + push} ${tip.y}) rotate(${turn}) scale(${size})`,
+          fill: `color-mix(in srgb, #14213D ${navy}%, #FF6B1A)`,
+        })
+
+        // The line behind it, eaten from the l end once the tip has landed.
+        const end = Math.max(0, at - 45 * size)
+        const start = end * easeInOut(part(t, TIME.shaft))
+        set("shaft", {
+          display: end - start > 0.5 ? "inline" : "none",
+          "stroke-dasharray": `${end - start} ${total * 2}`,
+          "stroke-dashoffset": -start,
+        })
+
+        // Centred on the line first, and on the whole word at the end.
+        set("logo", {
+          transform: `translate(${lerp(69, 0, easeInOut(go))} 0)`,
+        })
+      }
+
+      let time = matchMedia("(prefers-reduced-motion: reduce)").matches
+        ? END
+        : 0
+      let last = performance.now()
+
+      // src-tauri/src/main.rs sets homeUrl once the server is ready. Until then,
+      // the finished logo stays.
+      function tick(now) {
+        // At most this much, so it waits while the window is hidden.
+        const passed = Math.min(Math.max(now - last, 0), 100) / 1000
+        last = now
+        time = Math.min(time + passed * SPEED, END)
+        draw(time)
+        if (time < END || !window.homeUrl) return requestAnimationFrame(tick)
+        document
+          .getElementById("logo")
+          .animate({ opacity: 0 }, { duration: FADE_MS, fill: "forwards" })
+          .finished.then(() => location.replace(window.homeUrl))
+      }
+
+      function skip() {
+        time = END
+      }
+
+      addEventListener("pointerdown", skip)
+      addEventListener("keydown", skip)
+      requestAnimationFrame(tick)
+    </script>
+  </body>
+</html>

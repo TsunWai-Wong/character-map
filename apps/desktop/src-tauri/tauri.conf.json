@@ -1,0 +1,24 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Link",
+  "version": "../package.json",
+  "identifier": "io.github.tsunwai-wong.character-map",
+  "build": {
+    "frontendDist": "../splash"
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["dmg"],
+    "category": "Productivity",
+    "icon": ["icons/icon.icns", "icons/icon.png"],
+    "macOS": {
+      "files": {
+        "Resources/api": "../build/api",
+        "Resources/web": "../build/web"
+      },
+      "signingIdentity": "-",
+      "hardenedRuntime": false,
+      "minimumSystemVersion": "14.0"
+    }
+  }
+}

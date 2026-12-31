@@ -43,6 +43,7 @@ class PlotService:
         self._search_filters: dict[str, str] = {
             kind: text for kind, text in settings.wikipedia_search_filters.items()
         }
+        self._search_limit = settings.wikipedia_search_limit
         self._plot_sections = settings.plot_section_names
         self._cast_sections = settings.cast_section_names
         self._episode_sections = settings.episode_section_names
@@ -131,10 +132,11 @@ class PlotService:
             The article, or nothing if none matches.
 
         Raises:
-            ProviderError: The call failed.
+            ProviderError: A call failed.
         """
-        query = f"{title} {self._search_filters[kind]}"
-        page = self._wikipedia.search_page(self._language, query)
+        page = self._wikipedia.find_article(
+            self._language, title, self._search_filters[kind], self._search_limit
+        )
         return [page] if page else []
 
     def _find_fandom_plot(self, wiki: str, title: str) -> list[Plot]:

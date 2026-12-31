@@ -4,7 +4,7 @@ import datetime as dt
 import json
 import logging
 import time
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 
 import httpx
 
@@ -31,6 +31,7 @@ class HttpClient:
         ttl_s: int,
         headers: Mapping[str, str] | None = None,
         error_field: str | None = None,
+        retry_codes: Sequence[str] = (),
     ) -> None:
         """Set up the client.
 
@@ -46,12 +47,14 @@ class HttpClient:
             ttl_s: How long responses stay fresh. 0 turns caching off.
             headers: Headers for every request.
             error_field: A body field that marks an error sent with HTTP 200.
+            retry_codes: The codes in that field that are worth a retry.
         """
         self.source = source
         self._retries = retries
         self._backoff_s = backoff_s
         self._max_retry_wait_s = max_retry_wait_s
         self._error_field = error_field
+        self._retry_codes = retry_codes
         self._paused_until = 0.0
         self._limiter = limiter
         self._cache = cache
@@ -83,14 +86,14 @@ class HttpClient:
             if cached:
                 return cached
 
-        reply = self._send_request(url, query)
-        response = Fetched(self._read_object(reply), dt.datetime.now(dt.UTC))
+        data = self._send_request(url, query)
+        response = Fetched(data, dt.datetime.now(dt.UTC))
         if self._ttl_s:
             self._cache.write_entry(self.source, key, response)
         return response
 
-    def _send_request(self, url: str, query: Mapping[str, str | int]) -> httpx.Response:
-        """Send a request, retrying on timeouts, 429 and 5xx responses.
+    def _send_request(self, url: str, query: Mapping[str, str | int]) -> JsonObject:
+        """Send a request, retrying on timeouts, 429, 5xx and the retry codes.
 
         Errors never quote httpx's message, because it can hold the URL.
         """
@@ -123,7 +126,14 @@ class HttpClient:
                 raise ProviderError(self.source, "not found")
             if not response.is_success:
                 raise ProviderError(self.source, f"HTTP {response.status_code}")
-            return response
+            data = self._read_object(response)
+            if not self._error_field or self._error_field not in data:
+                return data
+            error = data[self._error_field]
+            code = error.get("code") if isinstance(error, dict) else error
+            reason = f"API error: {code}"
+            if code not in self._retry_codes:
+                raise ProviderError(self.source, reason)
         raise ProviderError(self.source, reason)
 
     def _read_object(self, response: httpx.Response) -> JsonObject:
@@ -134,8 +144,4 @@ class HttpClient:
             raise ProviderError(self.source, "response was not JSON") from None
         if not isinstance(data, dict):
             raise ProviderError(self.source, "response was not a JSON object")
-        if self._error_field and self._error_field in data:
-            error = data[self._error_field]
-            code = error.get("code") if isinstance(error, dict) else error
-            raise ProviderError(self.source, f"API error: {code}")
         return data

@@ -5,6 +5,8 @@ import { Button } from "@workspace/ui/components/button"
 import { Textarea } from "@workspace/ui/components/textarea"
 import { cn } from "@workspace/ui/lib/utils"
 
+import { SignInButton } from "@/components/chatgpt-login"
+
 import { AttachMenu, isAllowed, REFUSED_TEXT } from "./attach-menu"
 import { ContextRing } from "./context-ring"
 import { FileChip } from "./file-chip"
@@ -23,7 +25,8 @@ const PLACEHOLDER = "Ask about this graph…"
 // grows upwards into the full box when clicked and shrinks back when left
 // empty. The pill matches the zoom bar's height and bottom gap (zoom-bar.tsx),
 // so the two line up. Position and size are explicit in each state, so CSS
-// can animate between them.
+// can animate between them. While signed out it is off, and as a pill it holds
+// the sign-in button, which the open panel shows itself.
 function AgentComposer({
   draft,
   onDraftChange,
@@ -33,6 +36,8 @@ function AgentComposer({
   onSend,
   busy,
   minimized,
+  signedOut,
+  usesPlan,
   contextUsed,
 }: {
   draft: string
@@ -43,6 +48,9 @@ function AgentComposer({
   onSend: () => void
   busy: boolean
   minimized: boolean
+  signedOut: boolean
+  // Whether the agent runs on the user's ChatGPT plan.
+  usesPlan: boolean
   // How full the model's context window is, from 0 to 1.
   contextUsed: number
 }) {
@@ -63,9 +71,8 @@ function AgentComposer({
   const hasFiles = attachments.length > 0
   const pill =
     minimized &&
-    !draft &&
-    !hasFiles &&
-    (menuOver ? menuOver === "pill" : !focused)
+    (signedOut ||
+      (!draft && !hasFiles && (menuOver ? menuOver === "pill" : !focused)))
 
   function addFiles(picked: File[]) {
     const allowed = picked.filter(isAllowed)
@@ -99,14 +106,20 @@ function AgentComposer({
           type="button"
           tabIndex={-1}
           aria-hidden
+          disabled={signedOut}
           onClick={() => textareaRef.current?.focus()}
           className={cn(
             "absolute inset-0 flex items-center justify-between pr-2 pl-11 text-sm text-muted-foreground",
             pill ? FADE_IN : FADE_OUT
           )}
         >
-          {PLACEHOLDER}
-          <span className="flex size-7 items-center justify-center rounded-full bg-am-fill">
+          <span>{!signedOut && PLACEHOLDER}</span>
+          <span
+            className={cn(
+              "flex size-7 items-center justify-center rounded-full bg-am-fill",
+              signedOut && "opacity-50"
+            )}
+          >
             <ArrowUp className="size-4" />
           </span>
         </button>
@@ -130,6 +143,7 @@ function AgentComposer({
             value={draft}
             aria-label="Message"
             placeholder={PLACEHOLDER}
+            disabled={signedOut}
             onChange={(event) => onDraftChange(event.target.value)}
             onFocus={() => setFocused(true)}
             onBlur={() => setFocused(false)}
@@ -146,7 +160,12 @@ function AgentComposer({
             }}
             className="min-h-0 flex-1 border-none px-2 shadow-none focus-visible:ring-0"
           />
-          <div className="flex items-center justify-end gap-2">
+          <div className="relative flex items-center justify-end gap-2">
+            {usesPlan && (
+              <span className="pointer-events-none absolute inset-x-0 text-center text-xs text-am-secondary-label">
+                Using ChatGPT plan
+              </span>
+            )}
             <ContextRing used={contextUsed} />
             <Button
               type="submit"
@@ -156,6 +175,7 @@ function AgentComposer({
               disabled={
                 !draft.trim() ||
                 busy ||
+                signedOut ||
                 attachments.some(({ status }) => status === "failed")
               }
               className="rounded-full"
@@ -171,12 +191,24 @@ function AgentComposer({
             setMenuOver(open ? (pill ? "pill" : "box") : null)
           }
           onPick={addFiles}
+          disabled={signedOut}
           anchor={formRef}
           className={cn(
             "absolute rounded-full duration-300 ease-out motion-reduce:transition-none",
             pill ? "bottom-1 left-1" : "bottom-2 left-2"
           )}
         />
+        {signedOut && (
+          <div
+            inert={!pill}
+            className={cn(
+              "absolute inset-0 flex items-center justify-center",
+              pill ? FADE_IN : FADE_OUT
+            )}
+          >
+            <SignInButton className="h-8 w-[216px] rounded-full text-sm" />
+          </div>
+        )}
       </form>
       {refusedAt > 0 ? (
         <MessageBar

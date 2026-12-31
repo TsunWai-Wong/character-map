@@ -28,7 +28,9 @@ from ag_ui.core import (
 from ag_ui.encoder import EventEncoder
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import JSONResponse, Response, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from agent.agent import Agent
@@ -36,12 +38,20 @@ from agent.event_store import AGENT_MESSAGE, INJECTED_MESSAGE, RunState
 from agent.llm_service import LLMService
 from agent.monitoring import setup_tracing
 from agent.prompts import PromptRegistry
-from agent.providers import AllModelsFailed, ErrorClass, ReplyBroken, classify_error
+from agent.providers import (
+    AllModelsFailed,
+    ChatGPTLogin,
+    ErrorClass,
+    ReplyBroken,
+    SignedOut,
+    classify_error,
+)
 from agent.session import Session
 from gen_ui.graph import Character, Edit, GraphState, Group, describe_edits
 from gen_ui.stream import UiStream
 from src.config import NonBlankStr, Settings
 from src.daily_limits import DailyLimits
+from src.login_routes import build_login_routes
 from src.main import build_agent
 from src.services import build_services
 from src.services.characters import CharacterService
@@ -119,6 +129,18 @@ def create_app(agent: Agent, settings: Settings) -> FastAPI:
         allow_credentials=True,
         allow_methods=["POST", "DELETE"],
         allow_headers=["*"],
+    )
+    keys = {"gemini": settings.gemini_api_key, "openai": settings.openai_api_key}
+    providers = {choice.provider for choice in agent.llm.chain}
+    # A model with a key can answer without the login.
+    needs_login = "openai" in providers and not any(map(keys.get, providers))
+    is_plan_first = (
+        agent.llm.chain[0].provider == "openai" and not settings.openai_api_key
+    )
+    app.include_router(
+        build_login_routes(
+            ChatGPTLogin(settings), needs_login, needs_login or is_plan_first
+        )
     )
 
     def read_file(name: str, data: bytes) -> list[str]:
@@ -274,6 +296,13 @@ def create_app(agent: Agent, settings: Settings) -> FastAPI:
         threading.Thread(target=drive_run, daemon=True).start()
         return _send_events(events, cookie, settings)
 
+    if settings.web_dir:
+        # Stops a website from pointing its own name at the Mac app.
+        app.add_middleware(
+            TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"]
+        )
+        # Last, because it answers every path that is left.
+        app.mount("/", StaticFiles(directory=settings.web_dir, html=True))
     return app
 
 
@@ -448,12 +477,18 @@ def _stream_run(
             )
     except AllModelsFailed as error:
         logger.warning("Run %s in chat %s failed: %s", run.run_id, run.thread_id, error)
-        if any(classify_error(e) is ErrorClass.RATE_LIMITED for _, e in error.failures):
+        errors = [e for _, e in error.failures]
+        classes = {classify_error(e) for e in errors}
+        signed_out = [e for e in errors if isinstance(e, SignedOut)]
+        if ErrorClass.RATE_LIMITED in classes:
             end = RunErrorEvent(
                 message="The model has reached its usage limit. Try again in a "
                 "minute, or tomorrow if this keeps happening.",
                 code="rate_limited",
             )
+        # Signing in only helps if no other model was there to answer.
+        elif signed_out and classes == {ErrorClass.UNAVAILABLE}:
+            end = RunErrorEvent(message=str(signed_out[0]), code="all_models_failed")
         else:
             end = RunErrorEvent(
                 message="The model is overloaded or timed out. Try again in a minute.",

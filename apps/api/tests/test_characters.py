@@ -108,17 +108,21 @@ class _FakeWikipedia:
         self.wikitext = wikitext
         self.calls: list[str] = []
 
-    def search_page(self, wiki: str, query: str) -> WikiPage:
-        """Record the search and return the article.
+    def find_article(
+        self, wiki: str, title: str, search_filter: str, limit: int
+    ) -> WikiPage:
+        """Record the title and return the article.
 
         Args:
             wiki: The language.
-            query: The search text.
+            title: The title.
+            search_filter: The filter.
+            limit: The most hits.
 
         Returns:
             The article.
         """
-        self.calls.append(query)
+        self.calls.append(title)
         return WikiPage(
             source=self.source,
             url="https://wikipedia.test/Article",

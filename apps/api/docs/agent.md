@@ -149,12 +149,37 @@ One question takes about three model calls.
 `gemini-3.1-flash-lite` sent none at `medium`. Every Gemini model in the chain
 must accept a thinking level.
 
+### OpenAI and the ChatGPT login
+
+The `openai` provider calls the Responses API. To use it, set `LLM_CHAIN` to
+`[{"provider":"openai","model":"gpt-6.1-terra"}]`. A server that only has Chat
+Completions does not work with it.
+
+With `OPENAI_API_KEY`, calls are billed to the key. Without it, they use the
+ChatGPT plan of the user who signed in. This is OpenAI's
+[ChatGPT plan usage](https://developers.openai.com/siwc/token-sharing-open-source),
+a preview for open-source apps that run on the user's computer.
+
+- `GET /auth/login` sends the browser to OpenAI, which sends it back to
+  `/auth/callback`. With `?other_account=true`, any account can sign in.
+- `GET /auth/status` says whether a login is `required`, and who is signed in. It
+  is required when `LLM_CHAIN` has an `openai` model and none of its models has an
+  API key. The chat panel then shows "Continue with ChatGPT" until the user signs in.
+  `uses_plan` is true once signed in, unless a model with an API key comes first in
+  the chain. The message box then shows "Using ChatGPT plan".
+- `DELETE /auth/login` signs out.
+
+These routes answer only to the computer the API runs on, because one login pays
+for every chat. It is kept in `chatgpt_login_file`, which only its owner can read,
+and is renewed as needed. Signing out keeps the ids of the app and the account, as
+OpenAI asks, so the same account can sign in again with no new setup. "Use another
+account" registers the app again for the new account, and forgets the old one once
+that sign-in works.
+
 ## Not used by this agent
 
 These parts load and type-check, but `build_agent()` does not add them:
 
-- **OpenAI provider.** Add an `openai` entry to `LLM_CHAIN` and set
-  `OPENAI_MODEL`.
 - **Skills, skill scripts and the Docker sandbox.** No skills exist in
   `skills_dir`, and there is no sandbox image.
 - **Sub-agents and `ReviewGate`.** These need a reviewer agent.
