@@ -1,4 +1,11 @@
-# Link
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.gif" />
+    <img src="docs/logo.gif" alt="Link" width="100%" />
+  </picture>
+</p>
+
+# Link: Character Relationship Map
 
 A shared canvas where you and an AI agent turn a story into a map of its characters.
 
