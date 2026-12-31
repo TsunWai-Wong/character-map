@@ -110,6 +110,22 @@ class _FakeWiki:
         self.calls.append((wiki, query))
         return self._read(self.search_hit) if self.search_hit else None
 
+    def find_article(
+        self, wiki: str, title: str, search_filter: str, limit: int
+    ) -> WikiPage | None:
+        """Record the search and return the set hit.
+
+        Args:
+            wiki: The wiki's name.
+            title: The title.
+            search_filter: The filter.
+            limit: The most hits.
+
+        Returns:
+            The hit, or None.
+        """
+        return self.search_page(wiki, f"{title} {search_filter}")
+
     def fetch_page(self, wiki: str, title: str) -> WikiPage | None:
         """Record the lookup and return the page with that title.
 

@@ -98,6 +98,46 @@ def test_search_page_without_hits() -> None:
     assert _make_adapter(fake).search_page("en", "Nothing") is None
 
 
+@pytest.mark.parametrize(
+    ("title", "hits", "picked"),
+    [
+        ("Dark", {"Dark Shadows": 100, "Dark (TV series)": 90}, "Dark (TV series)"),
+        (
+            "drive",
+            {"Drive (2019 film)": 17, "Drive (2011 film)": 97},
+            "Drive (2011 film)",
+        ),
+        ("Dark (TV series)", {"Dark (TV series)": 9, "Dark": 10}, "Dark (TV series)"),
+        ("Se7en", {"Seven (1995 film)": 90, "Se7en Up": 100}, "Seven (1995 film)"),
+    ],
+)
+def test_find_article_prefers_the_exact_title(
+    title: str, hits: dict[str, int], picked: str
+) -> None:
+    """The longest exact match wins. Without one, the top hit does.
+
+    Args:
+        title: The asked title.
+        hits: Each hit's size, by title, best first.
+        picked: The title that is read.
+    """
+    search = [{"title": name, "size": size} for name, size in hits.items()]
+    fake = _FakeHttp({"query": {"search": search, "pages": [_make_page(picked)]}})
+    page = _make_adapter(fake).find_article("en", title, "filter", 100)
+    assert page is not None and page.title == picked
+    [(_, searched), (_, fetched)] = fake.calls
+    assert searched["srsearch"] == f"{title} filter"
+    assert searched["srlimit"] == 100
+    assert fetched["titles"] == picked
+
+
+def test_find_article_without_hits() -> None:
+    """No hit means no page, and no second call."""
+    fake = _FakeHttp({"query": {"search": []}})
+    assert _make_adapter(fake).find_article("en", "Nothing", "filter", 100) is None
+    assert len(fake.calls) == 1
+
+
 def test_fetch_page_follows_redirects() -> None:
     """A title lookup asks the API to follow redirects."""
     fake = _FakeHttp({"query": {"pages": [_make_page("Breaking Bad season 1")]}})

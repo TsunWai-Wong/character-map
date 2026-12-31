@@ -12,6 +12,7 @@ A shared canvas where you and an AI agent turn a story into a map of its charact
 - **Your edits come first:** the agent never overwrites a field you changed during its run.
 - **Ask before deleting:** the agent waits for your approval before it removes a character or group.
 - **Automatic layout and photos:** the board arranges itself and looks up character photos.
+- **Saved as you go:** the browser or the Mac app keeps your maps, and the home page lists them all.
 
 ## Quick start
 
@@ -48,6 +49,19 @@ You need Node.js 20+, [pnpm](https://pnpm.io), [uv](https://docs.astral.sh/uv/) 
 
 5. Open http://localhost:3000 and ask "Map the characters of The Matrix".
 
+## Mac app
+
+The app also runs on its own on a Mac with Apple silicon. It needs no API key: the agent uses the ChatGPT plan of the user who signs in. Without signing in, the board still works.
+
+To build it, you also need [Rust](https://rust-lang.org/tools/install).
+
+```bash
+pnpm install
+pnpm dist
+```
+
+This makes `Link_0.0.1_aarch64.dmg` in `apps/desktop/src-tauri/target/release/bundle/dmg`. It is not signed with an Apple Developer account, so on another Mac the user must allow it in System Settings, under Privacy & Security.
+
 ## How it works
 
 ```mermaid
@@ -81,6 +95,7 @@ So the agent tries Wikipedia first, then Fandom. See [docs/plot-api-experiment.m
 ## Project structure
 
 - `apps/web`: the Next.js app with the board and the chat panel.
+- `apps/desktop`: the Mac app, made with [Tauri](https://tauri.app). It starts the API and shows the web app.
 - `apps/api/agent`: the agent loop, models and guardrails.
 - `apps/api/gen_ui`: the graph, the edit blocks and the AG-UI stream.
 - `apps/api/src`: the server, settings and movie tools.
@@ -129,3 +144,7 @@ So the agent tries Wikipedia first, then Fandom. See [docs/plot-api-experiment.m
 pnpm lint && pnpm typecheck
 cd apps/api && uv run pytest
 ```
+
+## License
+
+[MIT](LICENSE)

@@ -103,6 +103,9 @@ class Settings(BaseSettings):
     # From .env: the web app origins that may call the API from a browser
     cors_origins: list[str]
 
+    # From .env: the built web app, if the API serves it too. The Mac app sets it.
+    web_dir: Path | None = None
+
     # From .env: the cookie that gives each browser its user id
     cookie_secret: SecretStr
     cookie_secure: bool
@@ -112,6 +115,7 @@ class Settings(BaseSettings):
     http_retries: NonNegativeInt
     http_backoff_s: NonNegativeFloat
     http_max_retry_wait_s: NonNegativeFloat
+    http_retry_codes: list[NonBlankStr]
     cache_dir: Path
     cache_ttl_wikipedia_s: NonNegativeInt
     cache_ttl_fandom_s: NonNegativeInt
@@ -123,6 +127,7 @@ class Settings(BaseSettings):
     rate_interval_tmdb_s: NonNegativeFloat
     wikipedia_language: NonBlankStr
     wikipedia_search_filters: dict[MediaKind, NonBlankStr]
+    wikipedia_search_limit: PositiveInt
     wikipedia_animation_category: NonBlankStr
     tmdb_animation_genre: PositiveInt
     plot_section_names: list[NonBlankStr]
@@ -152,6 +157,19 @@ class Settings(BaseSettings):
     evaluator_timeout_seconds: PositiveFloat
     evaluator_max_attempts: PositiveInt
     evaluator_backoff_seconds: NonNegativeFloat
+
+    # From config.toml: the ChatGPT login
+    chatgpt_app_name: NonBlankStr
+    chatgpt_issuer: NonBlankStr
+    chatgpt_authorize_url: NonBlankStr
+    chatgpt_token_url: NonBlankStr
+    chatgpt_revoke_url: NonBlankStr
+    chatgpt_keys_url: NonBlankStr
+    chatgpt_resource: NonBlankStr
+    chatgpt_scopes: list[NonBlankStr]
+    chatgpt_login_file: Path
+    chatgpt_login_timeout_seconds: PositiveFloat
+    chatgpt_refresh_margin_seconds: PositiveFloat
 
     # From config.toml: chat titles
     chat_title_max_chars: PositiveInt

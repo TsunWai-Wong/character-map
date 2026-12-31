@@ -57,6 +57,7 @@ def _build_client(
         ttl_s=getattr(settings, f"cache_ttl_{source}_s"),
         headers=headers,
         error_field=error_field,
+        retry_codes=settings.http_retry_codes,
     )
 
 

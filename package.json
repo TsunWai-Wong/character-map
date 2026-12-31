@@ -2,9 +2,11 @@
   "name": "gen-ui",
   "version": "0.0.1",
   "private": true,
+  "license": "MIT",
   "scripts": {
     "build": "turbo build",
     "dev": "turbo dev",
+    "dist": "pnpm --filter desktop dist",
     "lint": "turbo lint",
     "format": "turbo format",
     "typecheck": "turbo typecheck"

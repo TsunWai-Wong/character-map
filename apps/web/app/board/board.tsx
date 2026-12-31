@@ -1,6 +1,6 @@
 "use client"
 
-import { use, useEffect, useState, type RefObject } from "react"
+import { use, useEffect, useRef, useState, type RefObject } from "react"
 import {
   addEdge,
   ConnectionMode,
@@ -17,6 +17,9 @@ import {
 import "@xyflow/react/dist/style.css"
 
 import { cn } from "@workspace/ui/lib/utils"
+
+import { saveBoard } from "@/lib/saved-boards"
+import type { SavedBoard } from "@/lib/types"
 
 import { ArrangeBar } from "./arrange-bar"
 import "./board.css"
@@ -41,7 +44,10 @@ import type {
   Relation,
   Tool,
 } from "./types"
-import { ZoomBar } from "./zoom-bar"
+import { FIT_VIEW_OPTIONS, ZoomBar } from "./zoom-bar"
+
+// Saves once a drag or some typing pauses, not at each step of it.
+const SAVE_DELAY_MS = 200
 
 const SETTINGS = {
   nodeTypes: { character: CharacterNode },
@@ -56,22 +62,43 @@ const SETTINGS = {
   maxZoom: 4,
 } satisfies ReactFlowProps<CharacterNodeType>
 
-function Board({ historyRef }: { historyRef: RefObject<BoardHistory> }) {
-  const [nodes, setNodes, onNodesChange] = useNodesState<CharacterNodeType>([])
-  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([])
+function Board({
+  initialBoard,
+  historyRef,
+}: {
+  initialBoard: SavedBoard
+  historyRef: RefObject<BoardHistory>
+}) {
+  const [nodes, setNodes, onNodesChange] = useNodesState(initialBoard.nodes)
+  const [edges, setEdges, onEdgesChange] = useEdgesState(initialBoard.edges)
   const [tool, setTool] = useState<Tool | null>(null)
   const [edgeSource, setEdgeSource] = useState<string | null>(null)
   const [hoveredEdge, setHoveredEdge] = useState<Edge | null>(null)
   // When an edge over the limit was last refused, or 0 once that is read.
   const [refusedAt, setRefusedAt] = useState(0)
+  const [isTooBig, setIsTooBig] = useState(false)
   const { groups, saved, draft, setDraft, setHoveredId } = use(GroupsContext)
   const { screenToFlowPosition } = useReactFlow()
   const connecting = useConnection((connection) => connection.inProgress)
 
   // Every edit, by the user or the agent, ends up in these three lists.
+  const latest = useRef({ nodes, edges, groups: saved })
+  useEffect(() => {
+    latest.current = { nodes, edges, groups: saved }
+    recordEdit(historyRef.current, readGraph(nodes, edges, saved))
+    const timer = setTimeout(
+      () => setIsTooBig(!saveBoard(initialBoard.id, latest.current)),
+      SAVE_DELAY_MS
+    )
+    return () => clearTimeout(timer)
+  }, [historyRef, initialBoard.id, nodes, edges, saved])
+
+  // Keeps an edit made just before the user leaves this board.
   useEffect(
-    () => recordEdit(historyRef.current, readGraph(nodes, edges, saved)),
-    [historyRef, nodes, edges, saved]
+    () => () => {
+      saveBoard(initialBoard.id, latest.current)
+    },
+    [initialBoard.id]
   )
 
   // Two characters have at most one edge each way. Says so if this is another.
@@ -149,6 +176,9 @@ function Board({ historyRef }: { historyRef: RefObject<BoardHistory> }) {
         )}
         nodes={nodes}
         edges={edges}
+        // With no cards yet, it would wait for the first one and zoom to it.
+        fitView={initialBoard.nodes.length > 0}
+        fitViewOptions={FIT_VIEW_OPTIONS}
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}
         onPaneClick={handlePaneClick}
@@ -195,6 +225,12 @@ function Board({ historyRef }: { historyRef: RefObject<BoardHistory> }) {
           key={refusedAt}
           text="Two characters can have only one edge in each direction."
           onClose={() => setRefusedAt(0)}
+        />
+      )}
+      {isTooBig && (
+        <MessageBar
+          text="This map is too big to save."
+          onClose={() => setIsTooBig(false)}
         />
       )}
     </HoveredEdgeContext>

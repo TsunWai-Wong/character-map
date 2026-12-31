@@ -7,6 +7,12 @@ http_retries = 2
 http_backoff_s = 1.0
 # Wikipedia sends Retry-After: 3 when it rate limits.
 http_max_retry_wait_s = 10.0
+# Wikipedia and Fandom send these errors with HTTP 200 when their search is busy.
+# Other codes fail at once.
+http_retry_codes = [
+    "cirrussearch-too-busy-error",
+    'internal_api_error_Fandom\UnifiedSearch\Gateway\FailedToCallUnifiedSearch',
+]
 cache_dir = ".cache/http"
 
 # How long responses stay fresh, in seconds. 0 turns caching off.
@@ -27,6 +33,8 @@ rate_interval_tmdb_s = 0.05
 wikipedia_language = "en"
 # Added to the title, so search only finds the right kind of article.
 wikipedia_search_filters = { movie = 'hastemplate:"Infobox film"', series = 'hastemplate:"Infobox television"' }
+# How many hits are checked for the exact title. "Her" is hit 62. At most 500.
+wikipedia_search_limit = 100
 
 # Plots. Section names are matched without case, best first.
 plot_section_names = [
@@ -93,7 +101,7 @@ documents_dir = ".data/documents"
 # How often idle chats and their documents are deleted.
 cleanup_interval_seconds = 600.0
 # The types and size must match FILE_TYPES and MAX_FILE_MB in
-# apps/web/app/attach-menu.tsx.
+# apps/web/app/board/attach-menu.tsx.
 document_types = [".txt", ".md", ".epub", ".pdf"]
 document_max_bytes = 20000000
 # The most a document may have in all. One reader call takes one part of it.
@@ -152,6 +160,24 @@ llm_exhausted_rest_seconds = 30.0
 # only from medium up, and a higher level makes the reply slower.
 gemini_thinking_level = "medium"
 
+# ChatGPT login. The openai provider uses it when OPENAI_API_KEY is not set.
+# The name OpenAI shows the user when they approve the app.
+chatgpt_app_name = "Link"
+chatgpt_issuer = "https://auth.openai.com"
+chatgpt_authorize_url = "https://auth.openai.com/api/accounts/authorize"
+chatgpt_token_url = "https://auth.openai.com/api/accounts/oauth/token"
+chatgpt_revoke_url = "https://auth.openai.com/api/accounts/oauth/revoke"
+chatgpt_keys_url = "https://auth.openai.com/.well-known/jwks.json"
+# The API that the login's token is for, and the only place it is sent to.
+chatgpt_resource = "https://api.openai.com/v1"
+# The permission to use the plan is added to these.
+chatgpt_scopes = ["openid", "profile", "email", "offline_access", "resource.invoke"]
+chatgpt_login_file = ".data/chatgpt_login.json"
+# How long the user has to approve the app in the browser.
+chatgpt_login_timeout_seconds = 600.0
+# A token is renewed when it has less than this left. It lasts an hour.
+chatgpt_refresh_margin_seconds = 300.0
+
 # Decider, used only when DECIDER_URL is set
 evaluator_timeout_seconds = 10.0
 evaluator_max_attempts = 3
@@ -168,7 +194,7 @@ review_agent_name = "reviewer"
 review_max_rounds = 2
 review_fail_open = true
 # find_plot returns its plot and cast text, then episode summaries.
-tool_output_max_chars = 16000
+tool_output_max_chars = 48000
 # Each rule is { pattern = "<regex>", reason = "<why>" }, matched against
 # "<tool name> <JSON arguments>". Blocks that remove a character or a group are
 # checked the same way.

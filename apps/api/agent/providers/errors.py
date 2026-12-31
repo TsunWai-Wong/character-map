@@ -23,6 +23,20 @@ class StructuredOutputError(ValueError):
     """A provider's output did not match the requested Pydantic model."""
 
 
+class ResponseFailed(Exception):
+    """A streamed reply ended with an error, which has no HTTP status."""
+
+    def __init__(self, code: str | None, message: str) -> None:
+        """Give the error the status that says how to react.
+
+        Args:
+            code: The provider's error code, if it sent one.
+            message: What went wrong.
+        """
+        super().__init__(f"{code}: {message}")
+        self.status_code = 429 if "limit_exceeded" in (code or "") else 503
+
+
 # Checked first. Names, so this module imports no provider SDK.
 _BY_TYPE = {
     "APIConnectionError": ErrorClass.TRANSIENT,
@@ -41,6 +55,7 @@ _BY_TYPE = {
     "PermissionDeniedError": ErrorClass.UNAVAILABLE,
     "ProviderUnavailable": ErrorClass.UNAVAILABLE,
     "RateLimitError": ErrorClass.RATE_LIMITED,
+    "SignedOut": ErrorClass.UNAVAILABLE,
     # Another provider may accept the file.
     "UnsupportedFile": ErrorClass.UNAVAILABLE,
 }

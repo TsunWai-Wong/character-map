@@ -1,0 +1,14 @@
+{
+  "name": "desktop",
+  "version": "0.0.1",
+  "private": true,
+  "scripts": {
+    "start": "PATH=\"$HOME/.cargo/bin:$PATH\" tauri dev --no-watch --no-dev-server",
+    "pack:web": "NEXT_PUBLIC_AGENT_API_URL= pnpm --filter web build && rm -rf build/web && mkdir -p build && cp -R ../web/out build/web",
+    "pack:api": "cd ../api && uv run pyinstaller --noconfirm --log-level WARN --name api --paths . --add-data \"$PWD/config.toml:.\" --add-data \"$PWD/prompts:prompts\" --exclude-module mypy --exclude-module phoenix --exclude-module grpc --exclude-module google.genai --distpath ../desktop/build --workpath ../desktop/build/pyinstaller --specpath ../desktop/build/pyinstaller src/desktop.py",
+    "dist": "pnpm run \"/^pack:/\" && PATH=\"$HOME/.cargo/bin:$PATH\" tauri build --ci"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1"
+  }
+}
