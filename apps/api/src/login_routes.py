@@ -15,6 +15,8 @@ class LoginStatus(BaseModel):
     email: str | None
     # Whether an account has signed in before, so there is one to switch from.
     has_account: bool
+    # Whether the agent now runs on the ChatGPT plan, before any other model.
+    uses_plan: bool
 
 
 class SignOutResult(BaseModel):
@@ -23,12 +25,15 @@ class SignOutResult(BaseModel):
     confirmed_by_openai: bool
 
 
-def build_login_routes(login: ChatGPTLogin, required: bool) -> APIRouter:
+def build_login_routes(
+    login: ChatGPTLogin, required: bool, prefers_plan: bool
+) -> APIRouter:
     """Build the routes. The browser opens the first two, and the app the rest.
 
     Args:
         login: The login.
-        required: Whether the agent's models use it.
+        required: Whether the agent can't answer without it.
+        prefers_plan: Whether the agent uses the ChatGPT plan once signed in.
 
     Returns:
         The routes.
@@ -62,6 +67,7 @@ def build_login_routes(login: ChatGPTLogin, required: bool) -> APIRouter:
             signed_in=email is not None,
             email=email or None,
             has_account=login.has_account(),
+            uses_plan=prefers_plan and email is not None,
         )
 
     @routes.delete("/login")

@@ -5,4 +5,5 @@ export type LoginStatus = {
   signed_in: boolean
   email: string | null
   has_account: boolean
+  uses_plan: boolean
 }

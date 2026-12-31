@@ -134,7 +134,14 @@ def create_app(agent: Agent, settings: Settings) -> FastAPI:
     providers = {choice.provider for choice in agent.llm.chain}
     # A model with a key can answer without the login.
     needs_login = "openai" in providers and not any(map(keys.get, providers))
-    app.include_router(build_login_routes(ChatGPTLogin(settings), needs_login))
+    is_plan_first = (
+        agent.llm.chain[0].provider == "openai" and not settings.openai_api_key
+    )
+    app.include_router(
+        build_login_routes(
+            ChatGPTLogin(settings), needs_login, needs_login or is_plan_first
+        )
+    )
 
     def read_file(name: str, data: bytes) -> list[str]:
         """Extract a file's paragraphs, and refuse it if it is too long.

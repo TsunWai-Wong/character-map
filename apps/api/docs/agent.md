@@ -165,6 +165,8 @@ a preview for open-source apps that run on the user's computer.
 - `GET /auth/status` says whether a login is `required`, and who is signed in. It
   is required when `LLM_CHAIN` has an `openai` model and none of its models has an
   API key. The chat panel then shows "Continue with ChatGPT" until the user signs in.
+  `uses_plan` is true once signed in, unless a model with an API key comes first in
+  the chain. The message box then shows "Using ChatGPT plan".
 - `DELETE /auth/login` signs out.
 
 These routes answer only to the computer the API runs on, because one login pays

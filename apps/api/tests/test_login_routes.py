@@ -49,7 +49,29 @@ def test_status_says_whether_a_login_is_needed(
         "signed_in": False,
         "email": None,
         "has_account": False,
+        "uses_plan": False,
     }
+
+
+@pytest.mark.parametrize(
+    ("overrides", "uses_plan"),
+    [
+        ({"llm_chain": CHAIN}, True),
+        ({"llm_chain": [*CHAIN, *GEMINI], "gemini_api_key": "test-key"}, True),
+        ({"llm_chain": [*GEMINI, *CHAIN]}, True),
+        ({"llm_chain": [*GEMINI, *CHAIN], "gemini_api_key": "test-key"}, False),
+        ({"llm_chain": CHAIN, "openai_api_key": "test-key"}, False),
+        ({"llm_chain": GEMINI}, False),
+    ],
+)
+def test_status_says_whether_the_plan_is_used(
+    overrides: dict[str, Any], uses_plan: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Once signed in, the plan is used unless a model with a key comes first."""
+    monkeypatch.setattr(ChatGPTLogin, "get_email", lambda self: "neo@example.com")
+    status = _make_client(**overrides).get("/auth/status").json()
+    assert status["signed_in"]
+    assert status["uses_plan"] is uses_plan
 
 
 def test_login_comes_back_to_this_server() -> None:
