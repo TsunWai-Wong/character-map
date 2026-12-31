@@ -1,10 +1,11 @@
 """The routes that sign the user in to ChatGPT and out again."""
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import PlainTextResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 from pydantic import BaseModel
 
 from agent.providers.chatgpt_login import ChatGPTLogin, LoginFailed
+from src.login_page import build_login_page
 
 
 class LoginStatus(BaseModel):
@@ -50,13 +51,16 @@ def build_login_routes(
         )
 
     @routes.get("/callback")
-    def finish_login(request: Request) -> PlainTextResponse:
+    def finish_login(request: Request) -> HTMLResponse:
         """Save the login that OpenAI sent the browser back with."""
         try:
             login.finish_login(request.query_params)
         except LoginFailed as error:
-            return PlainTextResponse(str(error), status_code=400)
-        return PlainTextResponse("You are signed in. You can close this tab.")
+            page = build_login_page("The sign-in did not work", str(error))
+            return HTMLResponse(page, status_code=400)
+        return HTMLResponse(
+            build_login_page("You are signed in", "You can close this tab.")
+        )
 
     @routes.get("/status")
     def get_status() -> LoginStatus:

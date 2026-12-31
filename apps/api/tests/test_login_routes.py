@@ -101,17 +101,22 @@ def test_login_can_ask_for_another_account(monkeypatch: pytest.MonkeyPatch) -> N
 
 
 def test_callback_tells_the_user_how_it_went(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A failed sign-in shows its reason."""
+    """A failed sign-in shows its reason, as text and not as HTML."""
     client = _make_client()
     assert client.get("/auth/callback?state=unknown").status_code == 400
 
     def finish_login(self: ChatGPTLogin, reply: Mapping[str, str]) -> None:
         if reply["code"] != "good":
-            raise LoginFailed("Not approved.")
+            raise LoginFailed("Not <approved>.")
 
     monkeypatch.setattr(ChatGPTLogin, "finish_login", finish_login)
-    assert client.get("/auth/callback?code=bad").text == "Not approved."
-    assert "signed in" in client.get("/auth/callback?code=good").text
+    failed = client.get("/auth/callback?code=bad")
+    assert failed.status_code == 400
+    assert "The sign-in did not work" in failed.text
+    assert "Not &lt;approved&gt;." in failed.text
+    done = client.get("/auth/callback?code=good")
+    assert done.headers["Content-Type"].startswith("text/html")
+    assert "You are signed in" in done.text
 
 
 @pytest.mark.parametrize(
