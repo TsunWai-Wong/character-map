@@ -8,7 +8,13 @@ source failed).
 
 1. **Wikipedia article.** Search with the `wikipedia_search_filters` filter
    for the kind, such as `hastemplate:"Infobox television"`. Without it,
-   "Breaking Bad TV series" finds "List of Breaking Bad episodes" first.
+   "Breaking Bad TV series" finds "List of Breaking Bad episodes" first. The
+   top hit can still be another title: "Dark" finds "Dark Shadows". So the
+   first `wikipedia_search_limit` hits are checked for the exact title, with
+   or without an ending such as "(TV series)". If several have it, the longest
+   article wins, as it is mostly the best known: "Drive" is the 2011 film, not
+   the 2019 one. If none has it, the top hit is used, so "Se7en" still finds
+   "Seven (1995 film)".
 2. **Plot section.** Take the first of `plot_section_names` that the page
    has. Articles vary: "Plot" for films, "Premise" for most series,
    "Overview" (Stranger Things), "Season synopses" (The Office).
@@ -48,8 +54,9 @@ one change. The title is the one in the chat's last `find_plot` call.
    "Saul's House".
 3. **TVmaze (series only).** The show's main cast, for the names still
    missing. TVmaze has no movies.
-4. **Wikipedia (movies only).** The article's cast list says who plays whom, as
-   in "Song Kang-ho as Kim Ki-taek". One more request gets the actors' photos.
+4. **Wikipedia (movies only).** The article is found as in `find_plot`. Its cast
+   list says who plays whom, as in "Song Kang-ho as Kim Ki-taek". One more
+   request gets the actors' photos.
 5. **TMDB (movies only).** The movie's cast, with more of the small roles. It is
    off without `TMDB_ACCESS_TOKEN`.
 

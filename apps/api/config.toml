@@ -33,6 +33,8 @@ rate_interval_tmdb_s = 0.05
 wikipedia_language = "en"
 # Added to the title, so search only finds the right kind of article.
 wikipedia_search_filters = { movie = 'hastemplate:"Infobox film"', series = 'hastemplate:"Infobox television"' }
+# How many hits are checked for the exact title. "Her" is hit 62. At most 500.
+wikipedia_search_limit = 100
 
 # Plots. Section names are matched without case, best first.
 plot_section_names = [
@@ -192,7 +194,7 @@ review_agent_name = "reviewer"
 review_max_rounds = 2
 review_fail_open = true
 # find_plot returns its plot and cast text, then episode summaries.
-tool_output_max_chars = 16000
+tool_output_max_chars = 48000
 # Each rule is { pattern = "<regex>", reason = "<why>" }, matched against
 # "<tool name> <JSON arguments>". Blocks that remove a character or a group are
 # checked the same way.

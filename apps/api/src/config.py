@@ -127,6 +127,7 @@ class Settings(BaseSettings):
     rate_interval_tmdb_s: NonNegativeFloat
     wikipedia_language: NonBlankStr
     wikipedia_search_filters: dict[MediaKind, NonBlankStr]
+    wikipedia_search_limit: PositiveInt
     wikipedia_animation_category: NonBlankStr
     tmdb_animation_genre: PositiveInt
     plot_section_names: list[NonBlankStr]

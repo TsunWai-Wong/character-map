@@ -47,6 +47,53 @@ class MediaWikiAdapter:
         }
         return self._read_page(self._query_pages(wiki, params))
 
+    def find_article(
+        self, wiki: str, title: str, search_filter: str, limit: int
+    ) -> WikiPage | None:
+        """Find the article about a title and read its source text.
+
+        The top hit can be another title, such as "Dark Shadows" for "Dark".
+        So the hits named exactly like the title win, with or without an
+        ending such as "(TV series)". The longest of them is mostly the best
+        known. Without one, the top hit is read.
+
+        Args:
+            wiki: The wiki's name, such as "en".
+            title: The title, such as "Dark".
+            search_filter: Added to the search, to find one kind of article.
+            limit: The maximum number of hits to look at.
+
+        Returns:
+            The page, or None if nothing matches.
+
+        Raises:
+            ProviderError: A call failed or a reply was malformed.
+        """
+        params: dict[str, ParamValue] = {
+            "action": "query",
+            "format": "json",
+            "formatversion": 2,
+            "list": "search",
+            "srsearch": f"{title} {search_filter}",
+            "srnamespace": 0,
+            "srlimit": limit,
+            "srprop": "size",
+        }
+        fetched = self._http.get_json(self._find_api_url(wiki), params)
+        wanted = title.strip().casefold()
+        with guard_parsing(self.source):
+            hits = fetched.data["query"]["search"]
+            if not hits:
+                return None
+            exact = []
+            for hit in hits:
+                name = hit["title"].casefold()
+                if wanted in (name, re.sub(r"\s*\([^)]*\)$", "", name)):
+                    exact.append(hit)
+            best = max(exact, key=lambda hit: hit["size"]) if exact else hits[0]
+            page_title = best["title"]
+        return self.fetch_page(wiki, page_title)
+
     def fetch_page(self, wiki: str, title: str) -> WikiPage | None:
         """Read a page's source text, following redirects.
 
