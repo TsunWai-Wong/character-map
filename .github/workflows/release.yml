@@ -1,0 +1,44 @@
+# Builds the Mac app and puts its DMG in a draft release. To start it, raise the
+# version in apps/desktop/package.json, merge that, then push a tag with the same
+# version, such as v0.0.1. Nobody else sees the draft until you publish it.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  mac:
+    runs-on: macos-latest
+    env:
+      # Homebrew's Python may need a newer macOS than the app asks for.
+      UV_PYTHON_PREFERENCE: only-managed
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check that the tag is the app's version
+        run: |
+          version="v$(jq -r .version apps/desktop/package.json)"
+          if [ "$GITHUB_REF_NAME" != "$version" ]; then
+            echo "::error::The tag is $GITHUB_REF_NAME, but the app is $version."
+            exit 1
+          fi
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.14"
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm dist
+      - name: Make the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create "$GITHUB_REF_NAME"
+          apps/desktop/src-tauri/target/release/bundle/dmg/*.dmg
+          --draft --verify-tag --generate-notes
+          --title "Link ${GITHUB_REF_NAME#v}"
