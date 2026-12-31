@@ -1,4 +1,4 @@
-# Character Relationship Map Copilot
+# Link
 
 A shared canvas where you and an AI agent turn a story into a map of its characters.
 
@@ -13,6 +13,14 @@ A shared canvas where you and an AI agent turn a story into a map of its charact
 - **Ask before deleting:** the agent waits for your approval before it removes a character or group.
 - **Automatic layout and photos:** the board arranges itself and looks up character photos.
 - **Saved as you go:** the browser or the Mac app keeps your maps, and the home page lists them all.
+
+## Download
+
+**[Download the Mac app](https://github.com/TsunWai-Wong/character-map/releases/latest)**
+
+You need a Mac with Apple silicon, macOS 14 or later, and a ChatGPT plan for the agent. Without signing in, you can still draw maps yourself.
+
+macOS blocks the app the first time, because it is not signed with an Apple Developer account. To allow it, go to System Settings > Privacy & Security and click **Open Anyway**.
 
 ## Quick start
 
@@ -49,18 +57,16 @@ You need Node.js 20+, [pnpm](https://pnpm.io), [uv](https://docs.astral.sh/uv/) 
 
 5. Open http://localhost:3000 and ask "Map the characters of The Matrix".
 
-## Mac app
+## Build the Mac app
 
-The app also runs on its own on a Mac with Apple silicon. It needs no API key: the agent uses the ChatGPT plan of the user who signs in. Without signing in, the board still works.
-
-To build it, you also need [Rust](https://rust-lang.org/tools/install).
+The Mac app needs no API key, because the agent uses the ChatGPT plan of the user who signs in. To build it, you also need [Rust](https://rust-lang.org/tools/install).
 
 ```bash
 pnpm install
 pnpm dist
 ```
 
-This makes `Link_0.0.1_aarch64.dmg` in `apps/desktop/src-tauri/target/release/bundle/dmg`. It is not signed with an Apple Developer account, so on another Mac the user must allow it in System Settings, under Privacy & Security.
+This makes a DMG in `apps/desktop/src-tauri/target/release/bundle/dmg`.
 
 ## How it works
 
