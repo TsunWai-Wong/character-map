@@ -3,6 +3,9 @@
   "productName": "Link",
   "version": "../package.json",
   "identifier": "io.github.tsunwai-wong.character-map",
+  "build": {
+    "frontendDist": "../splash"
+  },
   "bundle": {
     "active": true,
     "targets": ["dmg"],
