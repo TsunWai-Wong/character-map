@@ -1,6 +1,7 @@
 # Builds the Mac app and puts its DMG in a draft release. To start it, raise the
-# version in apps/desktop/package.json, merge that, then push a tag with the same
-# version, such as v0.0.1. Nobody else sees the draft until you publish it.
+# version in apps/desktop/package.json, write what is new in
+# .github/release-notes.md, merge that, then push a tag with the same version, such
+# as v0.0.1. Nobody else sees the draft until you publish it.
 name: Release
 
 on:
@@ -40,5 +41,5 @@ jobs:
         run: >
           gh release create "$GITHUB_REF_NAME"
           apps/desktop/src-tauri/target/release/bundle/dmg/*.dmg
-          --draft --verify-tag --generate-notes
+          --draft --verify-tag --notes-file .github/release-notes.md
           --title "Link ${GITHUB_REF_NAME#v}"
